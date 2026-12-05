@@ -21,7 +21,7 @@ DEFAULT_PUSH_LIMIT = 5
 DEFAULT_FEEDBACK_CHARS = 300
 DEFAULT_MAX_MESSAGE_CHARS = 1500
 DEFAULT_PREFIX = "网上桂林"
-DEFAULT_PLATFORM_ID = "aiocqhttp"
+DEFAULT_PLATFORM_ID = ""  # 留空表示不按适配器名筛选，交给「唯一机器人」兜底
 
 # 群标识：OneBot 是纯数字群号，QQ 官方适配器是字母数字 openid。
 # 统一允许 3-64 位 [A-Za-z0-9_-]；URL / UMO（含冒号）会被丢弃。
@@ -150,7 +150,7 @@ class GlolConfig:
         if not base_url.startswith(("http://", "https://")):
             base_url = DEFAULT_BASE_URL
 
-        platform_id = str(mapping.get("platform_id") or DEFAULT_PLATFORM_ID).strip() or DEFAULT_PLATFORM_ID
+        platform_id = str(mapping.get("platform_id") or DEFAULT_PLATFORM_ID).strip()
         raw_groups = mapping.get("group_ids")
         prefix = mapping.get("message_prefix")
         poll = _as_int(mapping.get("feedback_poll_seconds"), DEFAULT_POLL_SECONDS, minimum=0)

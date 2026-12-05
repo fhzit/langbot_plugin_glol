@@ -89,10 +89,10 @@ spec:
         en_US: 'Preferred adapter name'
         zh_Hans: '优先适配器名'
       description:
-        en_US: 'LangBot adapter name used to pick a bot when several are configured, e.g. aiocqhttp or qqofficial.'
-        zh_Hans: '配置了多个机器人时，按适配器名挑选推送机器人，例如 aiocqhttp、qqofficial。'
+        en_US: 'Only needed when several bots are configured. Leave empty to fall back to the single-bot rule, e.g. aiocqhttp or qqofficial-omni.'
+        zh_Hans: '只在配置了多个机器人时才需要填，例如 aiocqhttp、qqofficial-omni；留空时若只有一个机器人就直接用它。'
       required: false
-      default: 'aiocqhttp'
+      default: ''
     - name: feedback_push
       type: boolean
       label:
