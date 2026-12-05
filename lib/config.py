@@ -125,6 +125,7 @@ class GlolConfig:
     admin_email: str = ""
     admin_password: str = ""
     bridge_token: str = ""
+    webhook_token: str = ""
     group_ids: List[str] = field(default_factory=list)
     allow_private: bool = False
     bot_uuid: str = ""
@@ -162,6 +163,7 @@ class GlolConfig:
             admin_email=str(mapping.get("admin_email") or "").strip(),
             admin_password=str(mapping.get("admin_password") or "").strip(),
             bridge_token=str(mapping.get("bridge_token") or "").strip(),
+            webhook_token=str(mapping.get("webhook_token") or "").strip(),
             group_ids=normalize_group_ids(raw_groups),
             allow_private=_as_bool(mapping.get("allow_private"), False),
             bot_uuid=str(mapping.get("bot_uuid") or "").strip(),
@@ -192,6 +194,11 @@ class GlolConfig:
     def bridge_ready(self) -> bool:
         """是否配置了反馈桥令牌：没有令牌不能读 /api/bridge/pending。"""
         return bool(self.bridge_token)
+
+    @property
+    def webhook_ready(self) -> bool:
+        """是否配置了 Webhook 令牌：没有令牌时 Webhook 一律 401，避免公开地址被刷。"""
+        return bool(self.webhook_token)
 
     @property
     def polling_enabled(self) -> bool:

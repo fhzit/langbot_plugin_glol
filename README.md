@@ -38,6 +38,7 @@
    - **白名单群号**：逗号或换行分隔。留空则所有群都被拒绝。
    - **机器人 UUID**：留空时自动选择（见下）；只有一个机器人时留空即可。
 3. 把机器人拉进群，在群里发一次 `/在线人数`。
+4. （可选）填 `webhook_token` 后启用 Webhook 推送，见下节。
 
 ### 指令前缀
 
@@ -54,9 +55,40 @@ LangBot 的指令触发词来自宿主配置 `data/config.yaml` 的 `command.pre
 
 都匹配不上就失败关闭并记日志，不会把消息发给别的平台的群。
 
+## Webhook：让站点主动推送（可选）
+
+插件带一个 Webhook 组件，地址形如：
+
+```
+https://<你的 webhook_prefix>/plugins/webhooks/<安装 ID>/feedback
+```
+
+完整地址在插件详情页的「Webhook 地址」卡片里。站点侧向它 POST 一条反馈 JSON 即可立刻推送到白名单群，不用等轮询：
+
+```bash
+curl -X POST '<webhook 地址>' \
+  -H 'Content-Type: application/json' \
+  -H "X-GLOL-Token: $WEBHOOK_TOKEN" \
+  -d '{"id":"2ca8d7dc-...","kind":"其他","title":"游戏没声音","body":"放点背景音乐","status":"submitted","submitted_at":1795498520,"submitter_nickname":"申"}'
+```
+
+请求体可以是单条对象、数组，或 `{"items": [...]}`。返回：
+
+```json
+{"ok": true, "pushed": 1, "skipped": 0, "failed": 0}
+```
+
+要点：
+
+- **必须先在插件配置里填 `webhook_token`**，否则一律 401（地址是公开的，不能裸奔）。
+- Webhook 与轮询**共用同一份去重记录**，同时开启不会重复刷群。
+- 只推 `feedback_push_statuses` 里的状态；重复的 `id + status` 直接跳过。
+- `pushed` 只在至少一个群成功送达时才计数，全部失败不记为已推送。
+- **需要 LangBot ≥ 4.12.0**（Webhook 组件是 SDK 0.7.29 新增的）。4.11.x 上组件模块不存在，插件会加载失败。
+
 ## 已知限制
 
-- **没有入站 webhook**：LangBot 插件收不到外部推送，所以新反馈靠轮询（默认 120 秒）。
+- **轮询是默认路径**：站点目前没有出站通知能力，只提供 `GET /api/bridge/pending` 供拉取，所以默认靠轮询（120 秒一轮）。插件另外提供了 Webhook 入口，供日后站点主动推送时秒级送达。
 - `/反馈列表` 用 Markdown 表格。QQ 官方客户端对表格的渲染弱于列表，若在你的客户端退化成竖线文本，那是该端的限制。
 - 指令只在群聊里生效（除非开启「允许私聊查询」）。
 - 管理员登录失败（账号错或被限流）会退避 5 分钟，避免把站点登录限流打满。

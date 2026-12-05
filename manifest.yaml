@@ -4,7 +4,7 @@ metadata:
   author: fhzit
   name: langbot_plugin_glol
   repository: https://github.com/fhzit/langbot_plugin_glol
-  version: 1.0.1
+  version: 1.1.0
   description:
     en_US: 'Query 网上桂林 (GuilinOL) live player counts, daily visitors and total users from allowlisted group chats, and push new player feedback into those groups.'
     zh_Hans: '在白名单群里查询网上桂林（桂林OL）的联机在线人数、全站在线、今日访客与用户总数，并把玩家提交的新反馈自动推送到群聊。'
@@ -12,6 +12,10 @@ metadata:
     en_US: GuilinOL Data
     zh_Hans: 网上桂林数据
 spec:
+  permissions:
+    capabilities:
+      - bot.read
+      - bot.message.send
   config:
     - name: base_url
       type: string
@@ -51,6 +55,16 @@ spec:
       description:
         en_US: 'Bearer token for GET /api/bridge/pending. Leave empty to disable automatic feedback push.'
         zh_Hans: '读取 GET /api/bridge/pending 的 Bearer 令牌；留空则关闭自动反馈推送，/反馈列表 也不可用。'
+      required: false
+      default: ''
+    - name: webhook_token
+      type: string
+      label:
+        en_US: 'Webhook push token'
+        zh_Hans: 'Webhook 推送令牌'
+      description:
+        en_US: 'Shared secret the site must send in the X-GLOL-Token header. Empty disables the webhook; polling still works.'
+        zh_Hans: '站点调用 Webhook 时必须带上的 X-GLOL-Token；留空则关闭 Webhook，轮询仍照常工作。'
       required: false
       default: ''
     - name: group_ids
@@ -200,6 +214,9 @@ spec:
     EventListener:
       fromDirs:
         - path: components/event_listener/
+    Webhook:
+      fromDirs:
+        - path: components/webhooks/
 execution:
   python:
     path: main.py

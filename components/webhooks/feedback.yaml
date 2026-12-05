@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Webhook
+metadata:
+  name: feedback
+  label:
+    en_US: Feedback push
+    zh_Hans: 反馈推送
+  description:
+    en_US: 'Point the site here to push a new feedback item into the allowlisted groups instantly instead of waiting for the next poll.'
+    zh_Hans: '把站点的新反馈推到这里，插件立刻转发到白名单群，不用等下一轮轮询。'
+spec: {}
+execution:
+  python:
+    path: feedback.py
+    attr: FeedbackWebhook

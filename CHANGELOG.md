@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- 新增 Webhook 组件（`/plugins/webhooks/<安装 ID>/feedback`）：站点主动推送新反馈时秒级送达白名单群，与轮询共用去重记录。**需要 LangBot ≥ 4.12.0。**
+- 新增 `webhook_token` 配置项：不填则 Webhook 一律 401，轮询不受影响。
+- 声明 `bot.read` / `bot.message.send` 能力：LangBot 4.12 起 `send_message` 按能力授权，未声明会被拒绝。
+
 ## 1.0.1
 
 - 「优先适配器名」默认留空：只在多机器人时按适配器名筛选，单机器人部署直接用它。写死适配器名在宿主自定义命名（如 `qqofficial-omni`）时会导致选不到机器人。
