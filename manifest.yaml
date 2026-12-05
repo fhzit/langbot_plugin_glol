@@ -1,0 +1,206 @@
+apiVersion: v1
+kind: Plugin
+metadata:
+  author: fhzit
+  name: langbot_plugin_glol
+  repository: https://github.com/fhzit/langbot_plugin_glol
+  version: 1.0.0
+  description:
+    en_US: 'Query 网上桂林 (GuilinOL) live player counts, daily visitors and total users from allowlisted group chats, and push new player feedback into those groups.'
+    zh_Hans: '在白名单群里查询网上桂林（桂林OL）的联机在线人数、全站在线、今日访客与用户总数，并把玩家提交的新反馈自动推送到群聊。'
+  label:
+    en_US: GuilinOL Data
+    zh_Hans: 网上桂林数据
+spec:
+  config:
+    - name: base_url
+      type: string
+      label:
+        en_US: 'Site base URL'
+        zh_Hans: '站点地址'
+      description:
+        en_US: 'Example: https://glol.rcpd.cc. No trailing slash.'
+        zh_Hans: '例如 https://glol.rcpd.cc，不要带末尾斜杠。'
+      required: false
+      default: 'https://glol.rcpd.cc'
+    - name: admin_email
+      type: string
+      label:
+        en_US: 'Admin account email'
+        zh_Hans: '管理员账号（邮箱）'
+      description:
+        en_US: 'Needed for daily visitors and total users. Leave empty to show only public data.'
+        zh_Hans: '今日访客与用户总数来自后台接口，需要管理员账号；留空时这两项显示为 —，其余数据照常。'
+      required: false
+      default: ''
+    - name: admin_password
+      type: string
+      label:
+        en_US: 'Admin account password'
+        zh_Hans: '管理员账号密码'
+      description:
+        en_US: 'Only used to obtain a read-only session cookie; never sent to any other host.'
+        zh_Hans: '只用于登录换取只读会话 Cookie，不会转发到其他地址；登录失败会退避 5 分钟，避免打满站点限流。'
+      required: false
+      default: ''
+    - name: bridge_token
+      type: string
+      label:
+        en_US: 'Feedback queue token'
+        zh_Hans: '反馈队列令牌'
+      description:
+        en_US: 'Bearer token for GET /api/bridge/pending. Leave empty to disable automatic feedback push.'
+        zh_Hans: '读取 GET /api/bridge/pending 的 Bearer 令牌；留空则关闭自动反馈推送，/反馈列表 也不可用。'
+      required: false
+      default: ''
+    - name: group_ids
+      type: text
+      label:
+        en_US: 'Allowlisted group IDs'
+        zh_Hans: '白名单群号'
+      description:
+        en_US: 'Comma or newline separated group IDs. Empty means every group is refused.'
+        zh_Hans: '逗号或换行分隔的群号（数字群号，或 QQ 官方机器人的群 openid）；留空表示不授权任何群。'
+      required: false
+      default: ''
+    - name: allow_private
+      type: boolean
+      label:
+        en_US: 'Allow private chat'
+        zh_Hans: '允许私聊查询'
+      description:
+        en_US: 'Allow the data command in private chat. Off by default.'
+        zh_Hans: '允许私聊使用 /在线人数；默认只允许白名单群。'
+      required: false
+      default: false
+    - name: bot_uuid
+      type: string
+      label:
+        en_US: 'Bot UUID for pushing (optional)'
+        zh_Hans: '推送使用的机器人 UUID（可选）'
+      description:
+        en_US: 'Leave empty to auto-pick: the bot that last received a message in the target group, else the only bot, else the one matching platform_id.'
+        zh_Hans: '留空时自动选择：优先用在该群收到过消息的机器人，其次唯一的机器人，再次按适配器名匹配。'
+      required: false
+      default: ''
+    - name: platform_id
+      type: string
+      label:
+        en_US: 'Preferred adapter name'
+        zh_Hans: '优先适配器名'
+      description:
+        en_US: 'LangBot adapter name used to pick a bot when several are configured, e.g. aiocqhttp or qqofficial.'
+        zh_Hans: '配置了多个机器人时，按适配器名挑选推送机器人，例如 aiocqhttp、qqofficial。'
+      required: false
+      default: 'aiocqhttp'
+    - name: feedback_push
+      type: boolean
+      label:
+        en_US: 'Push new feedback to groups'
+        zh_Hans: '自动推送新反馈'
+      description:
+        en_US: 'Poll the feedback queue and push new records into allowlisted groups.'
+        zh_Hans: '定时拉取反馈队列，把新记录推送到白名单群；关闭后仍可手动 /反馈列表。'
+      required: false
+      default: true
+    - name: feedback_poll_seconds
+      type: integer
+      label:
+        en_US: 'Polling interval (seconds)'
+        zh_Hans: '轮询间隔（秒）'
+      description:
+        en_US: 'Seconds between polls, minimum 30. Set 0 to disable polling.'
+        zh_Hans: '两轮拉取之间的秒数，最小 30；填 0 表示只手动查询。'
+      required: false
+      default: 120
+    - name: feedback_push_statuses
+      type: text
+      label:
+        en_US: 'Statuses worth pushing'
+        zh_Hans: '需要推送的状态'
+      description:
+        en_US: 'Comma separated, e.g. submitted,need_info. Empty falls back to those two.'
+        zh_Hans: '逗号分隔，例如 submitted,need_info；留空等同默认这两个状态。'
+      required: false
+      default: 'submitted,need_info'
+    - name: feedback_push_limit
+      type: integer
+      label:
+        en_US: 'Max pushes per poll'
+        zh_Hans: '单轮最多推送条数'
+      description:
+        en_US: 'Upper bound per polling round, 1-20, to avoid flooding a group after downtime.'
+        zh_Hans: '每轮最多推送几条，1-20；停机后恢复时不会一次性刷屏。'
+      required: false
+      default: 5
+    - name: feedback_max_chars
+      type: integer
+      label:
+        en_US: 'Feedback body length limit'
+        zh_Hans: '反馈正文截断长度'
+      description:
+        en_US: 'Characters of the feedback body kept in a push message.'
+        zh_Hans: '推送时反馈正文最多保留多少字符，超出截断并加省略号。'
+      required: false
+      default: 300
+    - name: push_existing_on_first_run
+      type: boolean
+      label:
+        en_US: 'Push existing backlog on first run'
+        zh_Hans: '首次启动推送历史反馈'
+      description:
+        en_US: 'Off by default: the first poll only records the existing queue, so installing the plugin does not flood the group.'
+        zh_Hans: '默认关闭：首次拉取只把已有队列记为已推送，避免装好插件就刷几十条历史反馈。'
+      required: false
+      default: false
+    - name: request_timeout_seconds
+      type: integer
+      label:
+        en_US: 'HTTP timeout (seconds)'
+        zh_Hans: '请求超时（秒）'
+      description:
+        en_US: 'Timeout for every request to the site, 1-60.'
+        zh_Hans: '单次请求站点的超时，1-60 秒。'
+      required: false
+      default: 10
+    - name: cache_seconds
+      type: integer
+      label:
+        en_US: 'Data cache (seconds)'
+        zh_Hans: '数据缓存（秒）'
+      description:
+        en_US: 'Reuse a snapshot for this long so repeated questions do not hit the site.'
+        zh_Hans: '同一份数据在多少秒内复用，避免群里连问几次把站点打满；0 表示每次都取。'
+      required: false
+      default: 30
+    - name: max_message_chars
+      type: integer
+      label:
+        en_US: 'Max characters per message'
+        zh_Hans: '单条消息字符上限'
+      description:
+        en_US: 'Long content is split by line into several messages instead of being truncated.'
+        zh_Hans: '超长内容按行拆成多条发送，而不是截断丢内容；QQ 官方建议不超过 1500。'
+      required: false
+      default: 1500
+    - name: message_prefix
+      type: string
+      label:
+        en_US: 'Message prefix'
+        zh_Hans: '消息前缀'
+      description:
+        en_US: 'First line of every reply; leave empty to omit.'
+        zh_Hans: '每条回复的首行前缀，留空则不显示。'
+      required: false
+      default: '网上桂林'
+  components:
+    Command:
+      fromDirs:
+        - path: components/commands/
+    EventListener:
+      fromDirs:
+        - path: components/event_listener/
+execution:
+  python:
+    path: main.py
+    attr: GlolPlugin
