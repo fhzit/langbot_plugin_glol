@@ -60,8 +60,30 @@ def test_initialize_refreshes_config_and_warns(data_dir):
     asyncio.run(plugin.initialize())
     assert plugin.plugin_config.group_ids == ["123456789"]
     assert plugin.client is not None
-    # 轮询间隔为 0 时不启动后台任务
-    assert plugin._poll_task is None
+    # 不再自己起裸后台任务：轮询由 Core 的定时任务驱动，
+    # 裸 asyncio.create_task 在专属 Worker 里拿不到 Host API 授权。
+    assert not hasattr(plugin, "_poll_task")
+
+
+def test_schedule_handler_is_registered():
+    """轮询入口必须以 schedule_handler 形式暴露，Core 才会调度它。"""
+    from main import GlolPlugin
+
+    assert "poll_feedback" in GlolPlugin.schedule_handler_keys()
+    handler = GlolPlugin.get_schedule_handler(GlolPlugin, "poll_feedback")
+    assert handler is not None and callable(handler)
+
+
+def test_initialize_with_empty_config_does_not_wipe_settings(data_dir):
+    """专属 Worker 的 initialize() 读不到配置时，不能把已填配置冲成默认值。"""
+    plugin = HostStub({"group_ids": "123456789"})
+    asyncio.run(plugin.refresh_config())
+    assert plugin.plugin_config.group_ids == ["123456789"]
+
+    # 模拟 SDK bug：下一次调用拿到空配置
+    plugin._config = {}
+    asyncio.run(plugin.refresh_config())
+    assert plugin.plugin_config.group_ids == ["123456789"], "空配置不得覆盖已有快照"
 
 
 def test_refresh_config_rebuilds_only_on_change(data_dir):

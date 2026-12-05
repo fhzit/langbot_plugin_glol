@@ -4,7 +4,7 @@ metadata:
   author: fhzit
   name: langbot_plugin_glol
   repository: https://github.com/fhzit/langbot_plugin_glol
-  version: 1.1.0
+  version: 1.1.1
   description:
     en_US: 'Query 网上桂林 (GuilinOL) live player counts, daily visitors and total users from allowlisted group chats, and push new player feedback into those groups.'
     zh_Hans: '在白名单群里查询网上桂林（桂林OL）的联机在线人数、全站在线、今日访客与用户总数，并把玩家提交的新反馈自动推送到群聊。'

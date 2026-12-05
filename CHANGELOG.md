@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- 修复专属 Worker 下后台推送发不出：`initialize()` 里用 `asyncio.create_task` 起的轮询循环，在调用结束后拿不到 Host API 授权，第一次 `send_message` 就抛 `Plugin invocation has ended`。轮询改由 Core 的定时任务驱动（`@schedule_handler("poll_feedback")`），每次都是一次完整调用，`send_message` 有授权作用域。
+- 修复专属 Worker 的 `initialize()` 读到空配置后把已填配置冲成默认值：现在读到空字典时沿用上一次快照；首次就为空则保留默认对象并跳过降级告警，等第一次带配置的调用再生效（不再误报「群号/白名单为空」）。
+
 ## 1.1.0
 
 - 新增 Webhook 组件（`/plugins/webhooks/<安装 ID>/feedback`）：站点主动推送新反馈时秒级送达白名单群，与轮询共用去重记录。**需要 LangBot ≥ 4.12.0。**

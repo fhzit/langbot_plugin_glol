@@ -16,11 +16,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 from typing import Any, List, Optional, Tuple
 
 from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.api.entities.builtin.command.context import (  # noqa: F401 - 类型提示用
+    ExecuteContext,
+)
 
 from lib.client import GlolClient
 from lib.config import GlolConfig
@@ -49,6 +51,9 @@ class GlolPlugin(BasePlugin):
         super().__init__()
         self.plugin_config = GlolConfig()
         self._signature: Optional[tuple] = None
+        # 是否已读到过真实配置。专属 Worker 的 initialize() 可能读空，
+        # 用它区分「真的没配」和「SDK 还没给配置」。
+        self._config_loaded = False
 
         self.store = StateStore(os.path.join(data_dir(), "state.json"))
         self.client: Optional[GlolClient] = None
@@ -56,7 +61,6 @@ class GlolPlugin(BasePlugin):
         self.pusher: Optional[FeedbackPusher] = None
         self.transport: Optional[Pusher] = None
 
-        self._poll_task: Optional[asyncio.Task] = None
         self._first_seed_pending = True
 
     # ------------------------------------------------------------------
@@ -66,6 +70,15 @@ class GlolPlugin(BasePlugin):
     async def initialize(self) -> None:
         """读取配置、记录降级项，并在需要时启动反馈轮询。"""
         config = await self.refresh_config()
+
+        if not self._config_loaded:
+            # 专属 Worker 的 initialize() 可能拿不到配置（SDK 在写配置前就绑定了
+            # 作用域）。这里不能报「群号为空」——那是误报，配置其实已经填好了。
+            logger.info(
+                "[GLOL] 本次 initialize() 未读到插件配置（专属 Worker 已知问题），"
+                "等第一次带配置的调用生效；在此之前不发「群号为空」告警。"
+            )
+            return
 
         if config.dropped_groups:
             logger.warning(
@@ -83,9 +96,14 @@ class GlolPlugin(BasePlugin):
             )
         if not config.bridge_ready:
             logger.info("[GLOL] 未配置反馈队列令牌：自动反馈推送已关闭。")
-        elif config.polling_enabled and self._poll_task is None:
-            self._poll_task = asyncio.create_task(self._poll_loop())
-            logger.info("[GLOL] 反馈轮询已启动，间隔 %s 秒。", config.poll_seconds)
+        elif config.polling_enabled:
+            # 轮询改由 Core 的定时任务驱动（见 poll_feedback），不再自己起
+            # asyncio.create_task：专属 Worker 里后台任务的授权会在本次调用结束后
+            # 被回收，裸任务调 send_message 会抛 `Plugin invocation has ended`。
+            logger.info(
+                "[GLOL] 反馈轮询已交由 Core 定时任务驱动，间隔 %s 秒。",
+                config.poll_seconds,
+            )
 
     async def services(self) -> Tuple[GlolConfig, GlolClient, StatsService]:
         """返回当前配置与客户端；配置变化时重建。
@@ -101,20 +119,30 @@ class GlolPlugin(BasePlugin):
         """从宿主读取配置；与上次相同则复用已构造的对象。
 
         后台任务（轮询、事件监听）拿不到调用作用域的配置，``get_config()`` 返回空
-        字典。此时**必须沿用上次快照**，否则轮询会拿着一份全是默认值的配置跑，
-        白名单和令牌凭空消失，表现为「反馈突然不推了」。
+        字典。专属 Worker 的 ``INITIALIZE_PLUGIN`` 也可能拿到空配置（SDK 侧在写
+        真正配置之前就绑定了作用域），此时**不能**用空字典构造配置对象——
+        那样白名单、令牌、轮询开关全部回落默认值，表现为「配置明明填了却不生效」。
+        因此：读到空字典就沿用上一次快照，没有快照就先用默认值占位并标记
+        ``_config_loaded = False``，等第一次带配置的调用再真正生效。
         """
         raw = self.get_config() or {}
-        if not raw and self._signature is not None:
+        if not raw:
+            if self._signature is not None:
+                return self.plugin_config
+            # 首次就拿到空配置：保留默认对象，但要记住「还没读到真配置」，
+            # 越过后面所有派生服务的重建，等一次真实调用再说。
+            self._config_loaded = False
             return self.plugin_config
 
         config = GlolConfig.from_mapping(raw)
         signature = config.signature()
         if signature == self._signature and self.client is not None:
+            self._config_loaded = True
             return self.plugin_config
 
         self.plugin_config = config
         self._signature = signature
+        self._config_loaded = True
 
         old_client = self.client
         if old_client is not None:
@@ -136,39 +164,45 @@ class GlolPlugin(BasePlugin):
         return config
 
     # ------------------------------------------------------------------
-    # 轮询
+    # 轮询（由 Core 定时任务驱动）
     # ------------------------------------------------------------------
 
-    async def _poll_loop(self) -> None:
-        """按配置间隔轮询反馈队列；单轮失败只记日志，不退出循环。"""
-        while True:
-            config = self.plugin_config
-            try:
-                # 轮询任务没有调用作用域，get_config() 为空；沿用最后一次快照。
-                seed_only = self._first_seed_pending and not config.push_existing_on_first_run
-                outcome = await self.pusher.run_once(seed_only=seed_only) if self.pusher else None
-                if outcome is None:
-                    pass
-                elif seed_only and not outcome.errors:
-                    # 只有真正读到队列才算播种成功；网络失败时保留标记，
-                    # 否则下一轮会把积压的历史反馈一次性刷进群。
-                    self._first_seed_pending = False
-                    if outcome.skipped:
-                        logger.info(
-                            "[GLOL] 首次启动已把 %s 条历史反馈记为已推送，之后只推新记录。",
-                            outcome.skipped,
-                        )
-                elif outcome.busy:
-                    logger.debug("[GLOL] 上一轮推送还没结束，本轮跳过。")
-                elif outcome.pushed:
-                    logger.info("[GLOL] 已推送 %s 条新反馈。", outcome.pushed)
-                if outcome is not None and outcome.errors:
-                    logger.warning("[GLOL] 本轮推送问题：%s", "；".join(outcome.errors[:3]))
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - 轮询任务必须活下去
-                logger.warning("[GLOL] 反馈轮询异常: %s", exc)
-            await asyncio.sleep(config.poll_seconds or 300)
+    @BasePlugin.schedule_handler("poll_feedback")
+    async def poll_feedback(self, context: Any = None) -> None:
+        """拉取一次反馈队列并推送新记录。
+
+        由 Core 的定时任务调用，每次都是**一次完整的 Host 调用**，因此
+        ``send_message`` 有授权作用域，不会再撞上 ``Plugin invocation has ended``。
+        单轮失败只记日志，不抛出——否则 Core 会把这次定时任务记成失败。
+        """
+        try:
+            await self._poll_once()
+        except Exception as exc:  # noqa: BLE001 - 定时任务必须活下去
+            logger.warning("[GLOL] 反馈轮询异常: %s", exc)
+
+    async def _poll_once(self) -> None:
+        """执行一轮轮询。"""
+        config = self.plugin_config
+        # 定时任务与轮询同样可能没有调用作用域，沿用最后一次快照。
+        seed_only = self._first_seed_pending and not config.push_existing_on_first_run
+        outcome = await self.pusher.run_once(seed_only=seed_only) if self.pusher else None
+        if outcome is None:
+            return
+        if seed_only and not outcome.errors:
+            # 只有真正读到队列才算播种成功；网络失败时保留标记，
+            # 否则下一轮会把积压的历史反馈一次性刷进群。
+            self._first_seed_pending = False
+            if outcome.skipped:
+                logger.info(
+                    "[GLOL] 首次启动已把 %s 条历史反馈记为已推送，之后只推新记录。",
+                    outcome.skipped,
+                )
+        elif outcome.busy:
+            logger.debug("[GLOL] 上一轮推送还没结束，本轮跳过。")
+        elif outcome.pushed:
+            logger.info("[GLOL] 已推送 %s 条新反馈。", outcome.pushed)
+        if outcome.errors:
+            logger.warning("[GLOL] 本轮推送问题：%s", "；".join(outcome.errors[:3]))
 
     # ------------------------------------------------------------------
     # 会话辅助：群号、白名单、机器人记忆
