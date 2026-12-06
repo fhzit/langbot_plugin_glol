@@ -90,28 +90,69 @@ class BotDirectory:
         self._cache = None
 
     async def bots(self) -> List[PlatformBot]:
-        """列出可用机器人；宿主不可用时返回空列表。"""
+        """列出可用机器人；宿主不可用时返回空列表。
+
+        **契约陷阱**：SDK 的类型标注写的是 ``list[str]``（UUID 列表），但 Core 的
+        ``GET_BOTS`` 从最早实现起返回的就是**机器人信息字典列表**。按标注把它当
+        UUID 用，会拿整个字典去调 ``get_bot_info``，一个机器人都匹配不上
+        （线上表现为每轮都报「找不到可用于该群的机器人」）。
+        这里对两种形状都做兼容，两种宿主都能用。
+        """
         cached = self._cache
         if cached is not None and (self._now() - cached[0]) < self.cache_seconds:
             return cached[1]
 
         result: List[PlatformBot] = []
         try:
-            uuids = await self.plugin.get_bots()
+            raw_bots = await self.plugin.get_bots()
         except Exception:  # noqa: BLE001 - 宿主暂不可用时按无机器人处理
             return []
-        for uuid in uuids or []:
-            try:
-                info = await self.plugin.get_bot_info(uuid) or {}
-            except Exception:  # noqa: BLE001 - 单个机器人查询失败不影响其余
-                continue
-            adapter = str(info.get("adapter") or info.get("adapter_name") or "").strip().lower()
-            enabled = info.get("enable", True)
-            if adapter and str(enabled).strip().lower() not in {"false", "0", "no", "off"}:
-                result.append(PlatformBot(uuid=str(uuid), adapter=adapter))
+        for entry in raw_bots or []:
+            bot = await self._to_platform_bot(entry)
+            if bot is not None:
+                result.append(bot)
 
         self._cache = (self._now(), result)
         return result
+
+    async def _to_platform_bot(self, entry: Any) -> Optional[PlatformBot]:
+        """把 ``get_bots()`` 的一项归一成 :class:`PlatformBot`。
+
+        entry 可能是机器人信息字典（Core 的实际行为），也可能是 UUID 字符串
+        （SDK 类型标注声称的行为）。字典直接取 uuid/adapter，字符串才回查。
+        """
+        if isinstance(entry, dict):
+            uuid = str(entry.get("uuid") or entry.get("bot_uuid") or "").strip()
+            if not uuid:
+                return None
+            adapter = str(entry.get("adapter") or entry.get("adapter_name") or "").strip().lower()
+            enabled = entry.get("enable", True)
+            if str(enabled).strip().lower() in {"false", "0", "no", "off"}:
+                return None
+            if not adapter:
+                # 字典里没带适配器名时才回查一次，避免多一次 Host 调用。
+                info = await self._bot_info(uuid)
+                adapter = str(info.get("adapter") or info.get("adapter_name") or "").strip().lower()
+            if not adapter:
+                return None
+            return PlatformBot(uuid=uuid, adapter=adapter)
+
+        uuid = str(entry or "").strip()
+        if not uuid:
+            return None
+        info = await self._bot_info(uuid)
+        adapter = str(info.get("adapter") or info.get("adapter_name") or "").strip().lower()
+        enabled = info.get("enable", True)
+        if not adapter or str(enabled).strip().lower() in {"false", "0", "no", "off"}:
+            return None
+        return PlatformBot(uuid=uuid, adapter=adapter)
+
+    async def _bot_info(self, uuid: str) -> dict:
+        """回查单个机器人信息；失败返回空字典。"""
+        try:
+            return await self.plugin.get_bot_info(uuid) or {}
+        except Exception:  # noqa: BLE001 - 单个机器人查询失败不影响其余
+            return {}
 
 
 class Pusher:

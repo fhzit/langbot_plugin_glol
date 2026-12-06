@@ -214,5 +214,79 @@ def test_directory_skips_disabled_bots(monkeypatch):
     assert asyncio.run(directory.bots()) == []
 
 
+# ---------------------------------------------------------------------------
+# get_bots() 的返回形状：Core 给字典，SDK 标注说给字符串
+# ---------------------------------------------------------------------------
+
+
+class DictBotsPlugin:
+    """Core 的真实行为：get_bots() 返回机器人信息字典列表。"""
+
+    def __init__(self, bots, fail=False):
+        self._bots = bots
+        self.fail = fail
+        self.info_calls = []
+
+    async def get_bots(self):
+        if self.fail:
+            raise RuntimeError("host down")
+        return [{"uuid": b.uuid, "adapter": b.adapter, "enable": True} for b in self._bots]
+
+    async def get_bot_info(self, uuid):
+        self.info_calls.append(uuid)
+        for bot in self._bots:
+            if bot.uuid == uuid:
+                return {"uuid": bot.uuid, "adapter": bot.adapter, "enable": True}
+        return {}
+
+
+def test_directory_accepts_bot_dicts_from_core():
+    """Core 返回字典时也要能列出机器人（线上就是栽在这里）。"""
+    import asyncio
+
+    plugin = DictBotsPlugin([PlatformBot("bot-1", "qqofficial-omni"), PlatformBot("bot-2", "aiocqhttp")])
+    directory = BotDirectory(plugin)
+    assert asyncio.run(directory.bots()) == [
+        PlatformBot("bot-1", "qqofficial-omni"),
+        PlatformBot("bot-2", "aiocqhttp"),
+    ]
+    assert plugin.info_calls == [], "字典已经带了适配器名，不该再回查 get_bot_info"
+
+
+def test_resolve_works_with_core_dict_bots():
+    """字典形态下按适配器名仍能选中机器人。"""
+    import asyncio
+
+    plugin = DictBotsPlugin([PlatformBot("bot-1", "qqofficial-omni"), PlatformBot("bot-2", "aiocqhttp")])
+    config = GlolConfig.from_mapping({"group_ids": "123456789", "platform_id": "aiocqhttp"})
+    pusher = Pusher(plugin, config, None, directory=BotDirectory(plugin))
+    bot = asyncio.run(pusher.resolve_bot("123456789"))
+    assert bot is not None and bot.uuid == "bot-2"
+
+
+def test_directory_dict_without_adapter_falls_back_to_info():
+    """字典里没带适配器名时才回查一次。"""
+    import asyncio
+
+    class NoAdapter:
+        async def get_bots(self):
+            return [{"uuid": "bot-x"}]
+
+        async def get_bot_info(self, uuid):
+            return {"adapter": "aiocqhttp", "enable": True}
+
+    assert asyncio.run(BotDirectory(NoAdapter()).bots()) == [PlatformBot("bot-x", "aiocqhttp")]
+
+
+def test_directory_still_accepts_plain_uuid_strings():
+    """SDK 标注声称的字符串形态继续可用，不能为了修字典把老路径弄坏。"""
+    import asyncio
+
+    plugin = FakePlugin([PlatformBot("bot-a", "aiocqhttp")])
+    directory = BotDirectory(plugin)
+    assert asyncio.run(directory.bots()) == [PlatformBot("bot-a", "aiocqhttp")]
+
+
+
 def test_send_text_requires_importable_sdk():
     pytest.importorskip("langbot_plugin")
