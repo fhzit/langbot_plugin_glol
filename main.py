@@ -240,6 +240,41 @@ class GlolPlugin(BasePlugin):
             return "**请在群聊中使用**\n\n私聊查询已关闭；需要时可在插件配置里开启「允许私聊查询」。"
         return None
 
+    async def ops_gate(self, session: Any) -> Optional[str]:
+        """运营专属群校验：捞人这类会动别人位置的指令只在这里能用。
+
+        按用户裁定**不做成员级鉴权**——运营专属群里的人都是管理员，
+        群本身就是权限边界。这里只判断「这个群是不是运营群」。
+
+        没配运营群时一律拒绝：捞人能改玩家位置，宁可关着也不能默认放开。
+        """
+        config = await self.refresh_config()
+        ops = list(getattr(config, "ops_group_ids", []) or [])
+        if not ops:
+            return (
+                "**捞人功能未启用**\n\n"
+                "请管理员先在插件配置里填「运营管理群号」，捞人指令只在该群可用。"
+            )
+        if not self.is_group(session):
+            return "**请在运营管理群里使用**\n\n捞人指令会改动玩家位置，只能在运营群使用。"
+        group_id = self.group_id(session)
+        if group_id not in ops:
+            return "**本群不是运营管理群**\n\n捞人指令只能在运营管理群使用。"
+        return None
+
+    @staticmethod
+    def operator_name(session: Any) -> str:
+        """从会话里取操作人昵称，写进审计。
+
+        群昵称取不到时退回 sender_id，至少能追溯到人。
+        """
+        for attr in ("sender_name", "sender_nickname", "sender_card", "nickname"):
+            value = str(getattr(session, attr, "") or "").strip()
+            if value:
+                return value[:64]
+        sender_id = str(getattr(session, "sender_id", "") or "").strip()
+        return sender_id[:64] if sender_id else "unknown"
+
     # ------------------------------------------------------------------
     # 供命令组件使用
     # ------------------------------------------------------------------

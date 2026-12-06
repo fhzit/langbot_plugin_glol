@@ -265,3 +265,75 @@ def format_competitor(
     lines.append("")
     lines.append(f"> {_now_text()}")
     return "\n".join(lines)
+
+
+def format_rescue_result(
+    player_name: str,
+    minutes: int,
+    effective_minutes: float,
+    moved: Optional[dict] = None,
+    by: str = "",
+    prefix: str = "",
+) -> str:
+    """渲染一次成功的捞人（Markdown）。"""
+    lines = _header(prefix, "位置复原 · 成功")
+    lines.append(f"- **玩家**：{player_name}")
+    lines.append(f"- **回退**：{minutes} 分钟前")
+    # 玩家刚上线、历史不足时，实际回溯会小于申请值，必须如实说明。
+    if effective_minutes and abs(effective_minutes - minutes) >= 0.5:
+        lines.append(f"- **实际回溯**：{effective_minutes:.1f} 分钟（历史不足）")
+    if moved and "x" in moved and "z" in moved:
+        lines.append(f"- **落点**：`{float(moved['x']):.0f}, {float(moved['z']):.0f}`")
+    if by:
+        lines.append(f"- **操作人**：{by}")
+    lines.append("")
+    lines.append(f"> {_now_text()}")
+    return "\n".join(lines)
+
+
+RESCUE_ERROR_TEXT = {
+    "not_online": "玩家不在线，无法复原。",
+    "no_history": "这名玩家还没有位置记录（刚进服不到一分钟），没法回退。",
+    "no_token": "插件没有配置「联机服令牌」，捞人功能不可用。",
+    "forbidden": "联机服令牌无效，请检查插件配置。",
+    "network": "暂时连不上联机服，请稍后再试。",
+    "timeout": "联机服响应超时，请稍后再试。",
+    "expired": "这条申请已经超时失效了。",
+    "not_found": "找不到这条申请（可能已被处理）。",
+    "bad_minutes": "分钟数要填 {min}-{max} 之间的整数。",
+}
+
+
+def format_rescue_error(code: str, detail: str = "", candidates: Optional[List[str]] = None) -> str:
+    """把错误码翻成群里能看懂的话。"""
+    if code == "ambiguous" and candidates:
+        listing = "、".join(candidates[:5])
+        return "**有多个同名玩家**\n\n找到：{}\n\n请用更精确的用户名再试一次。".format(listing)
+    text = RESCUE_ERROR_TEXT.get(code)
+    if text is None:
+        text = f"捞人失败：`{code}`" + (f"（{detail}）" if detail else "")
+    else:
+        text = text.replace("{min}", "1").replace("{max}", "30")
+    return f"**捞人失败**\n\n{text}"
+
+
+def format_rescue_request(request, prefix: str = "") -> str:
+    """渲染一条玩家复原申请的审批卡（Markdown）。
+
+    Args:
+        request: ``lib.rescue.PendingRequest``
+        prefix: 首行前缀。
+    """
+    lines = _header(prefix, "位置复原申请")
+    lines.append(f"- **玩家**：{request.player_name}")
+    lines.append(f"- **回退**：{request.minutes} 分钟前")
+    if request.effective_minutes and abs(request.effective_minutes - request.minutes) >= 0.5:
+        lines.append(f"- **实际回溯**：{request.effective_minutes:.1f} 分钟")
+    cur = request.current or {}
+    tgt = request.target or {}
+    if "x" in cur and "z" in cur:
+        lines.append(f"- **当前位置**：`{float(cur['x']):.0f}, {float(cur['z']):.0f}`")
+    if "x" in tgt and "z" in tgt:
+        lines.append(f"- **目标位置**：`{float(tgt['x']):.0f}, {float(tgt['z']):.0f}`")
+    lines.append(f"- **已等待**：{request.age_seconds} 秒")
+    return "\n".join(lines)

@@ -15,7 +15,7 @@ from typing import Any, List, Mapping, Optional
 DEFAULT_BASE_URL = "https://glol.rcpd.cc"
 DEFAULT_TIMEOUT = 10
 DEFAULT_CACHE_SECONDS = 30
-DEFAULT_POLL_SECONDS = 120
+DEFAULT_POLL_SECONDS = 0
 MIN_POLL_SECONDS = 30
 DEFAULT_PUSH_LIMIT = 5
 DEFAULT_FEEDBACK_CHARS = 300
@@ -125,8 +125,10 @@ class GlolConfig:
     admin_email: str = ""
     admin_password: str = ""
     bridge_token: str = ""
+    rt_admin_token: str = ""
     webhook_token: str = ""
     group_ids: List[str] = field(default_factory=list)
+    ops_group_ids: List[str] = field(default_factory=list)
     allow_private: bool = False
     # 面板里用 bot-selector 选「发送机器人」，存的是机器人 UUID。
     # 字段名与 manifest 的 name 必须一致（有测试守着）。
@@ -166,8 +168,10 @@ class GlolConfig:
             admin_email=str(mapping.get("admin_email") or "").strip(),
             admin_password=str(mapping.get("admin_password") or "").strip(),
             bridge_token=str(mapping.get("bridge_token") or "").strip(),
+            rt_admin_token=str(mapping.get("rt_admin_token") or "").strip(),
             webhook_token=str(mapping.get("webhook_token") or "").strip(),
             group_ids=normalize_group_ids(raw_groups),
+            ops_group_ids=normalize_group_ids(mapping.get("ops_group_ids")),
             allow_private=_as_bool(mapping.get("allow_private"), False),
             # 「发送机器人」在面板里用 bot-selector 选（存的是机器人 UUID）。
             # 同时读旧的 bot_uuid 键：老配置升级上来时不能把已填的机器人丢掉。
@@ -209,6 +213,11 @@ class GlolConfig:
     def bridge_ready(self) -> bool:
         """是否配置了反馈桥令牌：没有令牌不能读 /api/bridge/pending。"""
         return bool(self.bridge_token)
+
+    @property
+    def rt_ready(self) -> bool:
+        """是否配置了联机服令牌：没有它不能捞人（/admin/rescue/* 需要 x-admin-token）。"""
+        return bool(self.rt_admin_token)
 
     @property
     def webhook_ready(self) -> bool:

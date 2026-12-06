@@ -91,7 +91,13 @@ class FeedbackItem:
             title=str(payload.get("title") or ""),
             body=str(payload.get("body") or ""),
             status=str(payload.get("status") or ""),
-            submitted_at=as_int(payload.get("submitted_at") or payload.get("created_at")),
+            submitted_at=as_int(
+                payload.get("submitted_at")
+                or payload.get("created_at")
+                # 站点出站推送（webhook）带的是 updated_at：它记录的是
+                # 「这次状态变化的时间」，比创建时间更能说明什么时候来的。
+                or payload.get("updated_at")
+            ),
             nickname=str(payload.get("submitter_nickname") or ""),
         )
 

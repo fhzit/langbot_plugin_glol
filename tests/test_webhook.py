@@ -195,3 +195,48 @@ def test_send_failure_keeps_item_unmarked():
     result = asyncio.run(component.handle(request(ITEM)))
     assert b'"pushed": 0' in result.body
     assert (ITEM["id"], "submitted") not in plugin.store.seen_keys
+
+
+# ---------------------------------------------------------------------------
+# 跨仓库契约：站点侧 lib/feedback-webhook.ts 的 toWebhookPayload 发什么，
+# 插件这里就必须能收什么。改动任一侧都要同步这两个测试。
+# ---------------------------------------------------------------------------
+
+# 站点侧 toWebhookPayload() 的真实产出（字段名逐字对齐）。
+SITE_PAYLOAD = {
+    "id": "fb-e2e-1",
+    "kind": "Bug",
+    "title": "象鼻山入口卡住",
+    "body": "复位没用，动不了了",
+    "status": "submitted",
+    "updated_at": 1796542400,
+    "submitter_nickname": "Waffing",
+    "submitter_uid": 970001,
+}
+
+
+def test_accepts_site_webhook_payload_shape():
+    """站点主动推送的单条对象要能直接收下并发出。"""
+    component, plugin = build()
+    result = asyncio.run(component.handle(request(SITE_PAYLOAD)))
+    assert result.status == 202
+    assert len(plugin.transport.sent) == 1
+    _, text = plugin.transport.sent[0]
+    assert "象鼻山入口卡住" in text
+    assert "Waffing" in text
+
+
+def test_site_payload_time_comes_from_updated_at():
+    """站点推的是 updated_at，不是 submitted_at；时间不能丢。"""
+    from lib.client import FeedbackItem
+
+    item = FeedbackItem.from_payload(SITE_PAYLOAD)
+    assert item.submitted_at == 1796542400
+
+
+def test_site_payload_detail_is_filtered_by_status():
+    """站点会把所有状态变化都推过来，插件只推白名单里的状态。"""
+    component, plugin = build()
+    payload = dict(SITE_PAYLOAD, status="resolved")
+    asyncio.run(component.handle(request(payload)))
+    assert plugin.transport.sent == []

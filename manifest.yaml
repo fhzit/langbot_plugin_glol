@@ -4,7 +4,7 @@ metadata:
   author: fhzit
   name: langbot_plugin_glol
   repository: https://github.com/fhzit/langbot_plugin_glol
-  version: 1.3.0
+  version: 1.4.0
   description:
     en_US: 'Query 网上桂林 (GuilinOL) live player counts, daily visitors and total users from allowlisted group chats, and push new player feedback into those groups.'
     zh_Hans: '在白名单群里查询网上桂林（桂林OL）的联机在线人数、全站在线、今日访客与用户总数，并把玩家提交的新反馈自动推送到群聊。'
@@ -77,6 +77,26 @@ spec:
         zh_Hans: '逗号或换行分隔的群号（数字群号，或 QQ 官方机器人的群 openid）；留空表示不授权任何群。'
       required: false
       default: ''
+    - name: ops_group_ids
+      type: text
+      label:
+        en_US: 'Operations group IDs'
+        zh_Hans: '运营管理群号'
+      description:
+        en_US: 'Group IDs where /捞人 is allowed. Leave empty to disable the rescue command entirely.'
+        zh_Hans: '允许使用 /捞人 的运营管理群。留空表示关闭捞人功能；捞人会改动玩家位置，只在这个群里能触发。'
+      required: false
+      default: ''
+    - name: rt_admin_token
+      type: string
+      label:
+        en_US: 'Realtime server admin token'
+        zh_Hans: '联机服令牌'
+      description:
+        en_US: 'The realtime service admin token (x-admin-token). Needed for /捞人.'
+        zh_Hans: '联机服的 RT_ADMIN_TOKEN，捞人接口用它鉴权；不填则捞人不可用。'
+      required: false
+      default: ''
     - name: allow_private
       type: boolean
       label:
@@ -120,13 +140,13 @@ spec:
     - name: feedback_poll_seconds
       type: integer
       label:
-        en_US: 'Polling interval (seconds)'
-        zh_Hans: '轮询间隔（秒）'
+        en_US: 'Polling interval (seconds, legacy fallback)'
+        zh_Hans: '轮询间隔（秒，兼容旧行为）'
       description:
-        en_US: 'Seconds between polls, minimum 30. Set 0 to disable polling.'
-        zh_Hans: '两轮拉取之间的秒数，最小 30；填 0 表示只手动查询。'
+        en_US: 'Feedback now arrives by webhook. Leave 0 (default) to rely on webhook only; set 30+ only if the site cannot send webhooks.'
+        zh_Hans: '反馈推送已改用 Webhook，默认填 0 只走 Webhook；仅当站点无法主动推送时才需要设成 30 以上的轮询兜底。'
       required: false
-      default: 120
+      default: 0
     - name: feedback_push_statuses
       type: text
       label:
