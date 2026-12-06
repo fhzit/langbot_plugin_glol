@@ -173,7 +173,7 @@ class Pusher:
         """
         bot = await self.resolve_bot(group_id)
         if bot is None:
-            return False, "找不到可用于该群的机器人：请填写 bot_uuid 或在白名单群发一次指令"
+            return False, "找不到可用于该群的机器人：请在插件配置的「发送机器人」里选一个，或在白名单群发一次指令"
 
         parts = split_text(text, self.config.max_message_chars)
         if not parts:

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- 「推送使用的机器人 UUID」这个手填输入框改成 `bot-selector`：「发送机器人」现在直接从面板里选，和 Sentry 告警推送插件一致，不用再去别处复制 UUID。
+- 配置键从 `bot_uuid` 改为 `bot`（与 manifest 字段同名）。**旧配置里已经填过 `bot_uuid` 的会自动沿用**，不需要重新选。
+- 内部代码仍通过 `config.bot_uuid` 读取（保留为只读别名），原有推送逻辑不受影响。
+
 ## 1.1.1
 
 - 修复专属 Worker 下后台推送发不出：`initialize()` 里用 `asyncio.create_task` 起的轮询循环，在调用结束后拿不到 Host API 授权，第一次 `send_message` 就抛 `Plugin invocation has ended`。轮询改由 Core 的定时任务驱动（`@schedule_handler("poll_feedback")`），每次都是一次完整调用，`send_message` 有授权作用域。

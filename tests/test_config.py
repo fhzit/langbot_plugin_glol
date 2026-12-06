@@ -106,6 +106,31 @@ def test_message_prefix_can_be_empty():
     assert GlolConfig.from_mapping({}).message_prefix == "网上桂林"
 
 
+def test_bot_field_reads_selector_value():
+    """面板的 bot-selector 存的就是机器人 UUID，直接写进 bot 字段。"""
+    config = GlolConfig.from_mapping({"bot": "bot-abc"})
+    assert config.bot == "bot-abc"
+    assert config.bot_uuid == "bot-abc", "内部代码仍用 bot_uuid 这个旧名字"
+
+
+def test_bot_field_accepts_legacy_bot_uuid_key():
+    """老配置里填的是 bot_uuid，升级后不能把已选的机器人丢掉。"""
+    config = GlolConfig.from_mapping({"bot_uuid": "bot-legacy"})
+    assert config.bot == "bot-legacy"
+    assert config.bot_uuid == "bot-legacy"
+
+
+def test_bot_prefers_new_key_over_legacy():
+    """两个键同时存在时以新的 bot 为准。"""
+    config = GlolConfig.from_mapping({"bot": "new", "bot_uuid": "old"})
+    assert config.bot == "new"
+
+
+def test_bot_empty_by_default():
+    config = GlolConfig.from_mapping({})
+    assert config.bot == "" and config.bot_uuid == ""
+
+
 def test_signature_changes_with_config():
     a = GlolConfig.from_mapping({"group_ids": "123456789"})
     b = GlolConfig.from_mapping({"group_ids": "123456789"})

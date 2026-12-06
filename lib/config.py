@@ -128,7 +128,9 @@ class GlolConfig:
     webhook_token: str = ""
     group_ids: List[str] = field(default_factory=list)
     allow_private: bool = False
-    bot_uuid: str = ""
+    # 面板里用 bot-selector 选「发送机器人」，存的是机器人 UUID。
+    # 字段名与 manifest 的 name 必须一致（有测试守着）。
+    bot: str = ""
     platform_id: str = DEFAULT_PLATFORM_ID
     feedback_push: bool = True
     feedback_poll_seconds: int = DEFAULT_POLL_SECONDS
@@ -166,7 +168,9 @@ class GlolConfig:
             webhook_token=str(mapping.get("webhook_token") or "").strip(),
             group_ids=normalize_group_ids(raw_groups),
             allow_private=_as_bool(mapping.get("allow_private"), False),
-            bot_uuid=str(mapping.get("bot_uuid") or "").strip(),
+            # 「发送机器人」在面板里用 bot-selector 选（存的是机器人 UUID）。
+            # 同时读旧的 bot_uuid 键：老配置升级上来时不能把已填的机器人丢掉。
+            bot=str(mapping.get("bot") or mapping.get("bot_uuid") or "").strip(),
             platform_id=platform_id,
             feedback_push=_as_bool(mapping.get("feedback_push"), True),
             feedback_poll_seconds=poll,
@@ -184,6 +188,15 @@ class GlolConfig:
     # ------------------------------------------------------------------
     # 派生属性
     # ------------------------------------------------------------------
+
+    @property
+    def bot_uuid(self) -> str:
+        """发送机器人 UUID 的旧名字。
+
+        ``bot`` 是面板里的 bot-selector 字段；内部代码一直叫 ``bot_uuid``，
+        保留这个别名免得调用点全改一遍。
+        """
+        return self.bot
 
     @property
     def admin_ready(self) -> bool:

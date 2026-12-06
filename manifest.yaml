@@ -4,7 +4,7 @@ metadata:
   author: fhzit
   name: langbot_plugin_glol
   repository: https://github.com/fhzit/langbot_plugin_glol
-  version: 1.1.1
+  version: 1.2.0
   description:
     en_US: 'Query 网上桂林 (GuilinOL) live player counts, daily visitors and total users from allowlisted group chats, and push new player feedback into those groups.'
     zh_Hans: '在白名单群里查询网上桂林（桂林OL）的联机在线人数、全站在线、今日访客与用户总数，并把玩家提交的新反馈自动推送到群聊。'
@@ -87,14 +87,14 @@ spec:
         zh_Hans: '允许私聊使用 /在线人数；默认只允许白名单群。'
       required: false
       default: false
-    - name: bot_uuid
-      type: string
+    - name: bot
+      type: bot-selector
       label:
-        en_US: 'Bot UUID for pushing (optional)'
-        zh_Hans: '推送使用的机器人 UUID（可选）'
+        en_US: 'Sending bot (optional)'
+        zh_Hans: '发送机器人（可选）'
       description:
-        en_US: 'Leave empty to auto-pick: the bot that last received a message in the target group, else the only bot, else the one matching platform_id.'
-        zh_Hans: '留空时自动选择：优先用在该群收到过消息的机器人，其次唯一的机器人，再次按适配器名匹配。'
+        en_US: 'Pick the bot used for pushing. Leave empty to auto-pick: the bot that last received a message in the target group, else the only bot, else the one matching the adapter name below.'
+        zh_Hans: '选择用哪个机器人发推送。留空时自动选择：优先用在该群收到过消息的机器人，其次唯一的机器人，再次按适配器名匹配。'
       required: false
       default: ''
     - name: platform_id
