@@ -87,19 +87,25 @@ class StateStore:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def push_key(feedback_id: str, status: str) -> str:
-        """同一条反馈的不同状态各记一次（need_info → submitted 会再推一次）。"""
-        return f"{feedback_id}:{status}"
+    def push_key(feedback_id: str, status: str, seq: int = 0) -> str:
+        """同一条反馈的不同状态各记一次（need_info → submitted 会再推一次）。
 
-    def seen(self, feedback_id: str, status: str) -> bool:
-        """该反馈的该状态是否已经推送过。"""
+        ``seq`` 是站点推送的状态转换版本号。同一状态可能变化两次（例如
+        need_info 补充内容后再次 submitted），只靠 ``id + status`` 会把
+        第二次当成重复丢掉；带上 seq 就能区分。轮询路径没有 seq（0），
+        行为与原来完全一致。
+        """
+        return f"{feedback_id}:{status}:{seq}" if seq else f"{feedback_id}:{status}"
+
+    def seen(self, feedback_id: str, status: str, seq: int = 0) -> bool:
+        """该反馈的该状态（该版本）是否已经推送过。"""
         self.load()
-        return self.push_key(feedback_id, status) in self._pushed
+        return self.push_key(feedback_id, status, seq) in self._pushed
 
-    def mark(self, feedback_id: str, status: str, at: Optional[float] = None) -> None:
+    def mark(self, feedback_id: str, status: str, at: Optional[float] = None, seq: int = 0) -> None:
         """记录一次推送。"""
         self.load()
-        self._pushed[self.push_key(feedback_id, status)] = float(at if at is not None else time.time())
+        self._pushed[self.push_key(feedback_id, status, seq)] = float(at if at is not None else time.time())
 
     def seed(self, items: Any) -> None:
         """把一批 ``(id, status)`` 直接标记为已推送（首次运行避免历史刷屏）。"""

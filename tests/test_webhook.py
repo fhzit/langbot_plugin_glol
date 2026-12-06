@@ -34,11 +34,11 @@ class StubStore:
         self.seen_keys = set()
         self.saved = 0
 
-    def seen(self, fid, status):
-        return (fid, status) in self.seen_keys
+    def seen(self, fid, status, seq=0):
+        return (fid, status, seq) in self.seen_keys
 
-    def mark(self, fid, status):
-        self.seen_keys.add((fid, status))
+    def mark(self, fid, status, at=None, seq=0):
+        self.seen_keys.add((fid, status, seq))
 
     def prune(self):
         pass
@@ -240,3 +240,32 @@ def test_site_payload_detail_is_filtered_by_status():
     payload = dict(SITE_PAYLOAD, status="resolved")
     asyncio.run(component.handle(request(payload)))
     assert plugin.transport.sent == []
+
+
+def test_same_status_different_seq_pushes_twice():
+    """同一状态变化两次（need_info 补充后再 submitted），seq 不同就要再推。"""
+    component, plugin = build()
+    first = dict(ITEM, status="submitted", seq=100)
+    second = dict(ITEM, status="submitted", seq=200)
+    asyncio.run(component.handle(request(first)))
+    asyncio.run(component.handle(request(second)))
+    assert len(plugin.transport.sent) == 2, "第二次补充应该再推一次"
+
+
+def test_same_seq_is_deduped():
+    """重复投递（网络重试）同一个 seq 要跳过。"""
+    component, plugin = build()
+    payload = dict(ITEM, status="submitted", seq=100)
+    asyncio.run(component.handle(request(payload)))
+    again = asyncio.run(component.handle(request(payload)))
+    assert len(plugin.transport.sent) == 1
+    assert b'"skipped": 1' in again.body
+
+
+def test_missing_seq_keeps_old_behaviour():
+    """轮询路径没有 seq，仍按 id+status 去重。"""
+    component, plugin = build()
+    asyncio.run(component.handle(request(ITEM)))
+    again = asyncio.run(component.handle(request(ITEM)))
+    assert len(plugin.transport.sent) == 1
+    assert b'"skipped": 1' in again.body

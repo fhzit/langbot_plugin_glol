@@ -54,7 +54,7 @@ class FeedbackWebhook(Webhook):
         wanted = set(config.feedback_push_statuses)
         pushed, skipped, failed = 0, 0, 0
         for item in items:
-            if not item.id or item.status not in wanted or plugin.store.seen(item.id, item.status):
+            if not item.id or item.status not in wanted or plugin.store.seen(item.id, item.status, item.seq):
                 skipped += 1
                 continue
 
@@ -70,7 +70,7 @@ class FeedbackWebhook(Webhook):
                     failed += 1
                     logger.warning("[GLOL] webhook 推送失败 %s: %s", group_id, reason)
             if delivered:
-                plugin.store.mark(item.id, item.status)
+                plugin.store.mark(item.id, item.status, seq=item.seq)
                 pushed += 1
             else:
                 failed += 1
