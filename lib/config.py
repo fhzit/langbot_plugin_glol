@@ -139,6 +139,7 @@ class GlolConfig:
     feedback_max_chars: int = DEFAULT_FEEDBACK_CHARS
     push_existing_on_first_run: bool = False
     request_timeout_seconds: int = DEFAULT_TIMEOUT
+    competitor_url: str = ""
     cache_seconds: int = DEFAULT_CACHE_SECONDS
     max_message_chars: int = DEFAULT_MAX_MESSAGE_CHARS
     message_prefix: str = DEFAULT_PREFIX
@@ -179,6 +180,7 @@ class GlolConfig:
             feedback_max_chars=_as_int(mapping.get("feedback_max_chars"), DEFAULT_FEEDBACK_CHARS, minimum=40),
             push_existing_on_first_run=_as_bool(mapping.get("push_existing_on_first_run"), False),
             request_timeout_seconds=_as_int(mapping.get("request_timeout_seconds"), DEFAULT_TIMEOUT, minimum=1),
+            competitor_url=str(mapping.get("competitor_url") or "").strip(),
             cache_seconds=_as_int(mapping.get("cache_seconds"), DEFAULT_CACHE_SECONDS, minimum=0),
             max_message_chars=_as_int(mapping.get("max_message_chars"), DEFAULT_MAX_MESSAGE_CHARS, minimum=200),
             message_prefix=DEFAULT_PREFIX if prefix is None else str(prefix).strip(),

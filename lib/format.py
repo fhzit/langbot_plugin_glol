@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from .client import AdminStats, DailyVisitors, FeedbackItem, LiveStats
+from .competitor import SITE_NAME, NanningPopulation
 
 BEIJING = timezone(timedelta(hours=8))
 DASH = "—"
@@ -220,4 +221,47 @@ def format_status_report(
         + (f"{poll_seconds} 秒" if poll_seconds else "关闭（仅手动 /反馈列表）")
     )
     lines.append(f"- **已推送记录**：{pushed} 条")
+    return "\n".join(lines)
+
+
+def format_competitor(
+    population: Optional[NanningPopulation],
+    comparisons: Optional[List[tuple]] = None,
+    error: str = "",
+) -> str:
+    """渲染南宁 Online 实时人数（Markdown）。
+
+    Args:
+        population: 采样结果；取不到时传 None。
+        comparisons: 追加的对比行 ``[(标签, 值)]``，例如与本站联机的差额。
+        error: 取数失败时的简短原因，展示在文末提示里。
+
+    Returns:
+        多行 Markdown 文本。
+    """
+    lines = _header("", f"{SITE_NAME} · 实时人数")
+
+    if population is None:
+        lines.append("- **状态**：暂时取不到数据")
+        if error:
+            lines.append(f"> 错误：`{error}`")
+        return "\n".join(lines)
+
+    # maxPlayers 只用来算上座率，不直接展示：容量是运营口径，群里读者只关心人数。
+    online_suffix = ""
+    ratio = population.fill_ratio
+    if ratio is not None:
+        online_suffix = f"（上座 {ratio * 100:.0f}%）"
+
+    lines.append(f"- **联机在线**：{fmt_count(population.online)} 人{online_suffix}")
+    lines.append(f"- **单机模式**：{fmt_count(population.solo)} 人")
+    lines.append(f"- **合计**：{fmt_count(population.total)} 人")
+
+    if comparisons:
+        lines.append("")
+        for label, value in comparisons:
+            lines.append(f"- **{label}**：{value}")
+
+    lines.append("")
+    lines.append(f"> {_now_text()}")
     return "\n".join(lines)
