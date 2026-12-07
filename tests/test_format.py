@@ -77,15 +77,17 @@ def test_format_feedback_push_truncates_body_and_shows_meta():
     assert "- **编号**：`2ca8d7dc-d24c`" in text
 
 
-def test_format_feedback_list_is_a_table():
+def test_format_feedback_list_is_table_newest_first():
+    """仍然是表格，但按提交时间从新到旧排（站点返回的是从旧到新）。"""
     items = [
         FeedbackItem(
             id=f"id{i}",
             kind="其他",
             title=f"标题{i}",
             status="submitted",
-            submitted_at=1795498520 + i,
+            submitted_at=1795498520 + i,  # i 越大越新
             nickname=f"用户{i}",
+            uid=f"uid{i}",
         )
         for i in range(3)
     ]
@@ -93,29 +95,45 @@ def test_format_feedback_list_is_a_table():
     lines = text.splitlines()
     assert "**待处理反馈**" in text
     assert "共 **3** 条" in text
+    assert "从新到旧" in text
+
     header = next(line for line in lines if line.startswith("| 标题"))
-    assert "| 类型" in header and "| 状态" in header and "| 提交人" in header
-    table_rows = [line for line in lines if line.startswith("|")]
-    assert len(table_rows) == 4  # 表头 + 分隔行 + 2 个数据行
-    assert table_rows[0].startswith("| 标题")
-    assert set(table_rows[1].replace("|", "").strip()) <= {"-", " "}  # 分隔行
-    assert table_rows[2].startswith("| 标题0")
-    assert "标题0" in text and "标题1" in text
-    assert "标题2" not in text
+    assert "| 用户 ID" in header
+    rows = [line for line in lines if line.startswith("|")]
+    assert len(rows) == 4  # 表头 + 分隔 + 2 行
+    assert "标题2" in rows[2]   # 最新的排第一行
+    assert "标题1" in rows[3]
+    assert "标题0" not in text
     assert "还有 1 条未显示" in text
 
+    # 表格中间不能有空行：飞书按空行切段，切了表就散了
+    first = lines.index(rows[0])
+    assert all(lines[i].startswith("|") for i in range(first, first + len(rows)))
 
-def test_feedback_table_cells_escape_pipes_and_truncate():
+
+def test_feedback_table_has_nickname_and_uid():
+    item = FeedbackItem(
+        id="x", kind="其他", title="标题", status="submitted",
+        submitted_at=1795498520, nickname="小明", uid="625545c2",
+    )
+    text = format_feedback_list([item])
+    rows = [line for line in text.splitlines() if line.startswith("|")]
+    row = rows[2]  # 表头、分隔行之后的第一行数据
+    assert "小明" in row
+    assert "625545c2" in row
+
+
+def test_feedback_table_escapes_pipes_and_truncates_uid():
     long_title = "很长" * 40
     item = FeedbackItem(
         id="x", kind="其他", title=f"含|竖线{long_title}", status="submitted",
-        submitted_at=1795498520, nickname="人",
+        submitted_at=1795498520, nickname="人", uid="u" * 40,
     )
-    text = format_feedback_list([item], limit=5)
-    body = [line for line in text.splitlines() if line.startswith("|")][2]
-    assert body.count("|") == 6  # 5 列 = 6 个竖线，单元格内的竖线已被替换
-    assert "／" in body  # 竖线被换成全角斜线
-    assert "…" in body
+    text = format_feedback_list([item])
+    row = next(line for line in text.splitlines() if line.startswith("| 含"))
+    assert row.count("|") == 7  # 6 列 = 7 个竖线，单元格内的竖线已替换
+    assert "／" in row
+    assert "…" in row
 
 
 def test_format_feedback_list_empty():

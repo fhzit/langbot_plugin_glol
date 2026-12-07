@@ -76,6 +76,8 @@ class FeedbackItem:
     status: str = ""
     submitted_at: Optional[int] = None
     nickname: str = ""
+    # 站点用户 id（users.uid）；推送里一起给，便于运营核对到具体账号。
+    uid: str = ""
     # 站点出站推送带的状态转换版本号（等于该次变更的 updated_at）。
     # 轮询路径没有这个字段，保持 0；只有 Webhook 才用它区分「同一状态的
     # 第二次变化」（例如 need_info 补充后再次 submitted）。
@@ -103,6 +105,8 @@ class FeedbackItem:
                 or payload.get("updated_at")
             ),
             nickname=str(payload.get("submitter_nickname") or ""),
+            # 站点用户 id（users.uid）：站点侧唯一、可用来在后台定位账号。
+            uid=str(payload.get("submitter_uid") or ""),
             seq=as_int(payload.get("seq")) or 0,
         )
 

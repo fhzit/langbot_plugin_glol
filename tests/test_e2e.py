@@ -211,7 +211,8 @@ def test_feedback_command_renders_table(site):
     stub = StubPlugin(site)
     text = run_command("components/commands/feedback.yaml", stub, group_session())[0].text
     assert "**待处理反馈**" in text
-    assert "| 标题 | 类型 | 状态 | 提交人 | 时间 |" in text
+    assert "| 标题 | 类型 | 状态 | 提交人 | 用户 ID | 时间 |" in text
+    assert "从新到旧" in text
     assert "游戏没声音感觉有点单调" in text
     assert "已收到，正在确认细节" in text
 

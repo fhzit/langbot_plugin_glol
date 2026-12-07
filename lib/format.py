@@ -132,9 +132,12 @@ def format_feedback_push(item: FeedbackItem, max_chars: int = 300, prefix: str =
     if body:
         lines.append(f"- **内容**：{body}")
 
+    # 用户名与 UID 分开成两行：运营要照着一个去群里找人、照着另一个去后台查账号。
+    lines.append(f"- **用户名**：{item.nickname or DASH}")
+    if item.uid:
+        lines.append(f"- **用户 ID**：`{item.uid}`")
+
     meta: List[str] = []
-    if item.nickname:
-        meta.append(f"提交人 {item.nickname}")
     stamp = fmt_time(item.submitted_at)
     if stamp:
         meta.append(f"时间 {stamp}")
@@ -144,46 +147,63 @@ def format_feedback_push(item: FeedbackItem, max_chars: int = 300, prefix: str =
     return "\n".join(lines)
 
 
-def format_feedback_list(items: List[FeedbackItem], limit: int = 10, prefix: str = "") -> str:
+def format_feedback_list(items: List[FeedbackItem], limit: int = 40, prefix: str = "") -> str:
     """渲染反馈队列摘要（``/反馈列表`` 指令用），表格形式。
 
-    表格比逐条两行的列表更容易横向扫读状态；列宽按内容裁剪，避免标题过长把表格撑歪。
-    QQ 官方机器人对表格的支持弱于标题/列表，若某端不渲染会退化成竖线文本——这仍然
-    比一长串两行记录好读。
+    **按提交时间从新到旧**排列，最新的排最前。
+
+    表格在两端都能渲染：QQ 官方机器人走 Markdown 表格；飞书把 Plain 文本转成
+    ``post`` 的 ``md`` 元素，官方文档说明该标签支持 CommonMark 0.31 + GFM，
+    含表格。注意**表格中间不能出现空行**——飞书适配器按空行切段，一旦切开就
+    会变成两个元素，表格会被拆散。这里整张表连续输出，正好满足。
 
     Args:
-        items: 待处理反馈。
+        items: 待处理反馈（顺序不限，这里自己按提交时间倒序）。
         limit: 最多展示几行。
         prefix: 首行前缀。
 
     Returns:
         多行 Markdown 文本。
     """
+    ordered = _newest_first(items)
     lines = _header(prefix, "待处理反馈")
-    if not items:
+    if not ordered:
         lines.append("反馈队列是空的，暂时没有待处理记录。")
         return "\n".join(lines)
 
-    shown = items[:limit]
-    lines.append(f"共 **{len(items)}** 条，按最近更新排序。")
+    shown = ordered[:limit]
+    lines.append(f"共 **{len(ordered)}** 条，按提交时间从新到旧。")
     lines.append("")
-    lines.append("| 标题 | 类型 | 状态 | 提交人 | 时间 |")
-    lines.append("| --- | --- | --- | --- | --- |")
+    # 整表连续输出，中间不留空行（飞书 md 元素按空行切段，空行会把表拆开）。
+    lines.append("| 标题 | 类型 | 状态 | 提交人 | 用户 ID | 时间 |")
+    lines.append("| --- | --- | --- | --- | --- | --- |")
     for item in shown:
         lines.append(
-            "| {title} | {kind} | {status} | {nick} | {time} |".format(
-                title=_cell(item.title or "（无标题）", 24),
+            "| {title} | {kind} | {status} | {nick} | {uid} | {time} |".format(
+                title=_cell(item.title or "（无标题）", 22),
                 kind=_cell(item.kind or DASH, 8),
                 status=_cell(status_label(item.status), 10),
                 nick=_cell(item.nickname or DASH, 10),
+                uid=_cell(item.uid or DASH, 12),
                 time=_cell(fmt_time(item.submitted_at) or DASH, 11),
             )
         )
 
-    if len(items) > limit:
+    if len(ordered) > limit:
         lines.append("")
-        lines.append(f"> 还有 {len(items) - limit} 条未显示。")
+        lines.append(f"> 还有 {len(ordered) - limit} 条未显示。")
     return "\n".join(lines)
+
+
+def _newest_first(items: List[FeedbackItem]) -> List[FeedbackItem]:
+    """按提交时间倒序；没有时间的排最后，避免它们顶掉新的。"""
+    return sorted(items, key=lambda item: item.submitted_at or 0, reverse=True)
+
+
+def _short(text: str, limit: int) -> str:
+    """超长就截断，避免 UID 把整行挤爆。"""
+    text = str(text or "")
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _cell(text: str, limit: int) -> str:
