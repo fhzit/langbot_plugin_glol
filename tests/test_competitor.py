@@ -123,3 +123,129 @@ def test_custom_endpoint_respected():
 
 def test_blank_endpoint_falls_back():
     assert NanningClient(endpoint="   ").endpoint == DEFAULT_ENDPOINT
+
+
+# --- 柳州 Online -------------------------------------------------------------
+
+from lib.competitor import (
+    LIUZHOU_ENDPOINT,
+    LIUZHOU_SITE_NAME,
+    LiuzhouClient,
+    LiuzhouPopulation,
+    parse_liuzhou_payload,
+)
+from lib.format import format_population_comparison
+
+# 线上真实载荷（2026-12-06 实测）。
+LIUZHOU_REAL = {
+    "ok": True,
+    "buildVersion": "v20261206-8c7dfc4c",
+    "uptime": 55493.51,
+    "onlineCount": 31,
+    "aoiCells": 11,
+    "db": {"users": 2960, "activeSessions": 4193, "saves": 2960, "adminUsers": 1},
+    "moderation": {"tmsEnabled": True, "region": "ap-guangzhou", "worldChatLocked": False},
+}
+
+
+def test_liuzhou_parse_real_payload():
+    """线上真实载荷：在线数与注册用户数都要取到。"""
+    p = parse_liuzhou_payload(LIUZHOU_REAL)
+    assert p.online == 31
+    assert p.users == 2960
+    assert p.build_version == "v20261206-8c7dfc4c"
+
+
+def test_liuzhou_users_optional():
+    """缺 db.users 时不算失败，只是不展示。"""
+    p = parse_liuzhou_payload({"ok": True, "onlineCount": 7})
+    assert p.online == 7
+    assert p.users is None
+
+
+def test_liuzhou_users_nested_not_object():
+    """db 不是对象时安全跳过，不抛 TypeError。"""
+    p = parse_liuzhou_payload({"onlineCount": 7, "db": "oops"})
+    assert p.users is None
+
+
+def test_liuzhou_requires_online_count():
+    for bad in ({}, {"ok": True}, {"onlineCount": None}, {"onlineCount": "abc"}, {"onlineCount": -1}):
+        try:
+            parse_liuzhou_payload(bad)
+        except CompetitorError as exc:
+            assert exc.code == "bad_payload", bad
+        else:
+            raise AssertionError(f"应当拒绝: {bad}")
+
+
+def test_liuzhou_unhealthy_rejected():
+    """对方自报 ok=false 时，带的数字不可信。"""
+    try:
+        parse_liuzhou_payload({"ok": False, "onlineCount": 31})
+    except CompetitorError as exc:
+        assert exc.code == "not_ok"
+    else:
+        raise AssertionError("ok=false 应当判失败")
+
+
+def test_liuzhou_default_endpoint():
+    assert LiuzhouClient().endpoint == LIUZHOU_ENDPOINT
+    assert LIUZHOU_ENDPOINT == "https://liuzhou545000.com/api/health"
+
+
+def test_liuzhou_custom_and_blank_endpoint():
+    assert LiuzhouClient(endpoint="https://example.com/h").endpoint == "https://example.com/h"
+    assert LiuzhouClient(endpoint="  ").endpoint == LIUZHOU_ENDPOINT
+
+
+# --- 对比渲染 ---------------------------------------------------------------
+
+
+def _pair():
+    nanning = NanningPopulation(online=23, solo=16, total=39, max_players=3000)
+    liuzhou = LiuzhouPopulation(online=31, users=2960)
+    return nanning, liuzhou
+
+
+def test_comparison_shows_both_sites():
+    nanning, liuzhou = _pair()
+    text = format_population_comparison(nanning, liuzhou)
+    assert "南宁 Online" in text and "柳州 Online" in text
+    assert "23" in text and "16" in text and "39" in text
+    assert "31" in text and "2960" in text
+
+
+def test_comparison_nanning_above_liuzhou():
+    """南宁在上、柳州在下。"""
+    nanning, liuzhou = _pair()
+    text = format_population_comparison(nanning, liuzhou)
+    assert text.index("南宁 Online") < text.index("柳州 Online")
+
+
+def test_liuzhou_has_no_solo_mode():
+    """柳州不分联机/单机，那一段不能出现「单机模式」。"""
+    nanning, liuzhou = _pair()
+    text = format_population_comparison(nanning, liuzhou)
+    liuzhou_part = text[text.index("柳州 Online"):]
+    assert "单机" not in liuzhou_part
+    assert "合计" not in liuzhou_part
+
+
+def test_comparison_degrades_independently():
+    """一边挂了只影响它自己那一段。"""
+    _nanning, liuzhou = _pair()
+    text = format_population_comparison(None, liuzhou, nanning_error="timeout")
+    assert "暂时取不到数据" in text and "timeout" in text
+    assert "31" in text  # 柳州照常显示
+
+    nanning, _liuzhou = _pair()
+    text = format_population_comparison(nanning, None, liuzhou_error="http_502")
+    assert "http_502" in text
+    assert "23" in text  # 南宁照常显示
+
+
+def test_comparison_both_down():
+    text = format_population_comparison(None, None, "timeout", "network")
+    assert text.count("暂时取不到数据") == 2
+    assert LIUZHOU_SITE_NAME in text

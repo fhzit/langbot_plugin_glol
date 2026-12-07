@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from .client import AdminStats, DailyVisitors, FeedbackItem, LiveStats
-from .competitor import SITE_NAME, NanningPopulation
+from .competitor import LIUZHOU_SITE_NAME, SITE_NAME, LiuzhouPopulation, NanningPopulation
 
 BEIJING = timezone(timedelta(hours=8))
 DASH = "—"
@@ -265,6 +265,73 @@ def format_competitor(
     lines.append("")
     lines.append(f"> {_now_text()}")
     return "\n".join(lines)
+
+
+def format_population_comparison(
+    nanning: Optional[NanningPopulation] = None,
+    liuzhou: Optional[LiuzhouPopulation] = None,
+    nanning_error: str = "",
+    liuzhou_error: str = "",
+) -> str:
+    """渲染两家友商的实时人数（Markdown），南宁在上、柳州在下。
+
+    两个站点各自独立降级：一边挂了只影响它自己那一段，另一边的数字照常显示，
+    不会因为一个接口超时就把整条消息变成「取不到数据」。
+
+    Args:
+        nanning: 南宁采样结果；取不到时传 None。
+        liuzhou: 柳州采样结果；取不到时传 None。
+        nanning_error: 南宁取数失败的简短原因。
+        liuzhou_error: 柳州取数失败的简短原因。
+
+    Returns:
+        多行 Markdown 文本。
+    """
+    lines = _header("", "友商在线人数")
+    lines.append("")
+    lines.extend(_nanning_block(nanning, nanning_error))
+    lines.append("")
+    lines.extend(_liuzhou_block(liuzhou, liuzhou_error))
+    lines.append("")
+    lines.append(f"> {_now_text()}")
+    return "\n".join(lines)
+
+
+def _nanning_block(population: Optional[NanningPopulation], error: str) -> List[str]:
+    """南宁 Online 一段：联机 / 单机 / 合计。"""
+    lines = [f"**{SITE_NAME} · 实时人数**"]
+    if population is None:
+        lines.append("- **状态**：暂时取不到数据")
+        if error:
+            lines.append(f"- **原因**：`{error}`")
+        return lines
+
+    # maxPlayers 只用来算上座率，不直接展示：容量是运营口径，群里读者只关心人数。
+    ratio = population.fill_ratio
+    suffix = f"（上座 {ratio * 100:.0f}%）" if ratio is not None else ""
+    lines.append(f"- **联机在线**：{fmt_count(population.online)} 人{suffix}")
+    lines.append(f"- **单机模式**：{fmt_count(population.solo)} 人")
+    lines.append(f"- **合计**：{fmt_count(population.total)} 人")
+    return lines
+
+
+def _liuzhou_block(population: Optional[LiuzhouPopulation], error: str) -> List[str]:
+    """柳州 Online 一段。
+
+    上游只有 ``onlineCount`` 一个数：**没有单机模式，也没有容量上限**，
+    所以这里只有一行「在线」，不要套用南宁的三行（否则会出现两个 0 单机的假象）。
+    """
+    lines = [f"**{LIUZHOU_SITE_NAME} · 实时人数**"]
+    if population is None:
+        lines.append("- **状态**：暂时取不到数据")
+        if error:
+            lines.append(f"- **原因**：`{error}`")
+        return lines
+
+    lines.append(f"- **在线**：{fmt_count(population.online)} 人")
+    if population.users is not None:
+        lines.append(f"- **注册用户**：{fmt_count(population.users)} 人")
+    return lines
 
 
 def format_rescue_result(

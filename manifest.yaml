@@ -4,7 +4,7 @@ metadata:
   author: fhzit
   name: langbot_plugin_glol
   repository: https://github.com/fhzit/langbot_plugin_glol
-  version: 1.4.1
+  version: 1.4.2
   description:
     en_US: 'Query 网上桂林 (GuilinOL) live player counts, daily visitors and total users from allowlisted group chats, and push new player feedback into those groups.'
     zh_Hans: '在白名单群里查询网上桂林（桂林OL）的联机在线人数、全站在线、今日访客与用户总数，并把玩家提交的新反馈自动推送到群聊。'
@@ -200,11 +200,21 @@ spec:
     - name: competitor_url
       type: string
       label:
-        en_US: 'Live population API'
-        zh_Hans: '实时人数接口'
+        en_US: 'Nanning live population API'
+        zh_Hans: '南宁实时人数接口'
       description:
-        en_US: 'Optional endpoint for the live population command. Leave empty to use the built-in default.'
-        zh_Hans: '实时人数指令的取数地址，留空用内置默认值。'
+        en_US: 'Optional endpoint for Nanning Online. Leave empty to use the built-in default.'
+        zh_Hans: '南宁 Online 的取数地址，留空用内置默认值。'
+      required: false
+      default: ''
+    - name: liuzhou_url
+      type: string
+      label:
+        en_US: 'Liuzhou live population API'
+        zh_Hans: '柳州实时人数接口'
+      description:
+        en_US: 'Optional endpoint for Liuzhou Online. Leave empty to use the built-in default.'
+        zh_Hans: '柳州 Online 的取数地址，留空用内置默认值。'
       required: false
       default: ''
     - name: cache_seconds
