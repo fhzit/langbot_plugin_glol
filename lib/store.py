@@ -28,6 +28,8 @@ class StateStore:
         self.limit = limit
         self._lock = threading.Lock()
         self._pushed: Dict[str, float] = {}
+        # 每条 id:status 已推送过的最大状态版本号（webhook 的 seq），轮询路径不写。
+        self._seqs: Dict[str, int] = {}
         self._targets: Dict[str, str] = {}
         self._loaded = False
 
@@ -54,7 +56,20 @@ class StateStore:
         if isinstance(pushed, dict):
             for key, value in pushed.items():
                 if isinstance(key, str) and isinstance(value, (int, float)):
+                    # 旧版本把 seq 拼进键里（id:status:1733…）：迁移成 id:status，
+                    # 并把那段数字当成已推送的版本号，升级后不会因为换了键又推一遍。
+                    legacy_id, _, legacy_seq = key.rpartition(":")
+                    if legacy_id and legacy_seq.isdigit() and legacy_id.count(":") == 1:
+                        self._pushed[legacy_id] = float(value)
+                        self._seqs[legacy_id] = max(self._seqs.get(legacy_id, 0), int(legacy_seq))
+                        continue
                     self._pushed[key] = float(value)
+
+        seqs = payload.get("seqs")
+        if isinstance(seqs, dict):
+            for key, value in seqs.items():
+                if isinstance(key, str) and isinstance(value, (int, float)):
+                    self._seqs[key] = max(self._seqs.get(key, 0), int(value))
 
         targets = payload.get("targets")
         if isinstance(targets, dict):
@@ -74,7 +89,7 @@ class StateStore:
                 tmp = f"{self.path}.tmp"
                 with open(tmp, "w", encoding="utf-8") as handle:
                     json.dump(
-                        {"version": 1, "pushed": self._pushed, "targets": self._targets},
+                        {"version": 2, "pushed": self._pushed, "seqs": self._seqs, "targets": self._targets},
                         handle,
                         ensure_ascii=False,
                     )
@@ -88,24 +103,63 @@ class StateStore:
 
     @staticmethod
     def push_key(feedback_id: str, status: str, seq: int = 0) -> str:
-        """同一条反馈的不同状态各记一次（need_info → submitted 会再推一次）。
+        """去重键只看 ``id + status``，``seq`` 另行记录。
 
-        ``seq`` 是站点推送的状态转换版本号。同一状态可能变化两次（例如
-        need_info 补充内容后再次 submitted），只靠 ``id + status`` 会把
-        第二次当成重复丢掉；带上 seq 就能区分。轮询路径没有 seq（0），
-        行为与原来完全一致。
+        以前把 ``seq`` 拼进键里（``id:status:seq``），带来的问题是**两条投递路径
+        各写一套键**：webhook 带 seq 写 ``id:status:1733…``，轮询不带 seq 写
+        ``id:status``，彼此查不到对方，于是同一条反馈 webhook 推一次、轮询再推一次。
+        现在键固定为 ``id:status``，``seq`` 只用来判断「同一状态的第二次变化」是否
+        比上次推过的更新，两路共用同一份记忆。
         """
-        return f"{feedback_id}:{status}:{seq}" if seq else f"{feedback_id}:{status}"
+        return f"{feedback_id}:{status}"
 
     def seen(self, feedback_id: str, status: str, seq: int = 0) -> bool:
-        """该反馈的该状态（该版本）是否已经推送过。"""
+        """该反馈的该状态（该版本）是否已经推送过。
+
+        ``seq`` 为 0（轮询路径没有版本号）时只要求该状态推过一次；
+        带 ``seq`` 时要严格大于已推送的版本，才能把「need_info 补充后再次 submitted」
+        当成新记录再推一次。
+        """
         self.load()
-        return self.push_key(feedback_id, status, seq) in self._pushed
+        key = self.push_key(feedback_id, status, seq)
+        if key not in self._pushed:
+            return False
+        return seq <= 0 or self._seqs.get(key, 0) >= seq
+
+    def claim(self, feedback_id: str, status: str, seq: int = 0) -> bool:
+        """原子占位：抢到返回 True，已推送/已被另一路抢走返回 False。
+
+        站点超时后会重试同一条 webhook，最快能在第一次投递还在发消息时就第二次
+        打到插件。原先「先 seen() 再发送、发完才 mark()」在两步之间没有互斥，
+        两次投递会双双通过检查，各发一遍群（线上重复推送的成因）。
+        这里把检查与占位合成一个临界区：谁先占住谁发送，另一方直接跳过。
+        """
+        self.load()
+        key = self.push_key(feedback_id, status, seq)
+        with self._lock:
+            if key in self._pushed and (seq <= 0 or self._seqs.get(key, 0) >= seq):
+                return False
+            self._pushed[key] = time.time()
+            if seq > 0 and seq > self._seqs.get(key, 0):
+                self._seqs[key] = seq
+            return True
+
+    def release(self, feedback_id: str, status: str, seq: int = 0) -> None:
+        """发送失败时撤销占位，让下一轮还能再试。"""
+        self.load()
+        key = self.push_key(feedback_id, status, seq)
+        with self._lock:
+            self._pushed.pop(key, None)
+            self._seqs.pop(key, None)
 
     def mark(self, feedback_id: str, status: str, at: Optional[float] = None, seq: int = 0) -> None:
-        """记录一次推送。"""
+        """记录一次推送（并记住已推送的最大版本号）。"""
         self.load()
-        self._pushed[self.push_key(feedback_id, status, seq)] = float(at if at is not None else time.time())
+        key = self.push_key(feedback_id, status, seq)
+        with self._lock:
+            self._pushed[key] = float(at if at is not None else time.time())
+            if seq > 0 and seq > self._seqs.get(key, 0):
+                self._seqs[key] = seq
 
     def seed(self, items: Any) -> None:
         """把一批 ``(id, status)`` 直接标记为已推送（首次运行避免历史刷屏）。"""
@@ -122,6 +176,7 @@ class StateStore:
         ordered: List[tuple[str, float]] = sorted(self._pushed.items(), key=lambda item: item[1])
         for key, _ in ordered[: len(self._pushed) - self.limit]:
             self._pushed.pop(key, None)
+            self._seqs.pop(key, None)
 
     # ------------------------------------------------------------------
     # 群 → 机器人

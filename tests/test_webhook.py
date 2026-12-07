@@ -30,15 +30,42 @@ class StubTransport:
 
 
 class StubStore:
+    """与 StateStore 同语义的替身：键只到 id+status，seq 另行记最高版本。"""
+
     def __init__(self):
         self.seen_keys = set()
+        self.seqs = {}
         self.saved = 0
 
+    @staticmethod
+    def _key(fid, status):
+        return (fid, status)
+
     def seen(self, fid, status, seq=0):
-        return (fid, status, seq) in self.seen_keys
+        key = self._key(fid, status)
+        if key not in self.seen_keys:
+            return False
+        return seq <= 0 or self.seqs.get(key, 0) >= seq
+
+    def claim(self, fid, status, seq=0):
+        key = self._key(fid, status)
+        if key in self.seen_keys and (seq <= 0 or self.seqs.get(key, 0) >= seq):
+            return False
+        self.seen_keys.add(key)
+        if seq > 0:
+            self.seqs[key] = max(self.seqs.get(key, 0), seq)
+        return True
+
+    def release(self, fid, status, seq=0):
+        key = self._key(fid, status)
+        self.seen_keys.discard(key)
+        self.seqs.pop(key, None)
 
     def mark(self, fid, status, at=None, seq=0):
-        self.seen_keys.add((fid, status, seq))
+        key = self._key(fid, status)
+        self.seen_keys.add(key)
+        if seq > 0:
+            self.seqs[key] = max(self.seqs.get(key, 0), seq)
 
     def prune(self):
         pass

@@ -48,6 +48,42 @@ def test_store_differs_by_status(tmp_path):
     assert store.seen("abc", "need_info") is False
 
 
+def test_store_migrates_legacy_seq_keys(tmp_path):
+    """旧版本把 seq 拼进键（id:status:seq）：升级后必须迁移，不能又推一遍。"""
+    path = tmp_path / "state.json"
+    path.write_text(
+        json.dumps({"version": 1, "pushed": {"abc:submitted:1795498520": 100.0}, "targets": {}}),
+        encoding="utf-8",
+    )
+    store = StateStore(str(path))
+    assert store.seen("abc", "submitted", 1795498520) is True
+    assert store.seen("abc", "submitted") is True
+    # 更高的版本号才算新变化
+    assert store.seen("abc", "submitted", 1795498521) is False
+
+
+def test_claim_is_exclusive_across_concurrent_deliveries(tmp_path):
+    """站点超时重发同一条 webhook：两路并发时只有一方能发送（线上重复推送）。"""
+    store = StateStore(str(tmp_path / "s.json"))
+    assert store.claim("abc", "submitted", 1795498520) is True
+    assert store.claim("abc", "submitted", 1795498520) is False
+    # 发送失败回滚后可以重新抢
+    store.release("abc", "submitted", 1795498520)
+    assert store.claim("abc", "submitted", 1795498520) is True
+
+
+def test_claim_and_seen_share_one_key(tmp_path):
+    """webhook 带 seq、轮询不带 seq 必须互相看得见，否则会跨路径重复推送。"""
+    store = StateStore(str(tmp_path / "s.json"))
+    assert store.claim("abc", "submitted", 1795498520) is True
+    assert store.seen("abc", "submitted") is True            # 轮询路径：该状态已推过
+    assert store.claim("abc", "submitted") is False          # 轮询路径也不能再发
+    store.save()
+
+    reloaded = StateStore(str(tmp_path / "s.json"))
+    assert reloaded.seen("abc", "submitted", 1795498520) is True
+
+
 def test_store_prunes_oldest(tmp_path):
     store = StateStore(str(tmp_path / "s.json"), limit=3)
     for index in range(5):

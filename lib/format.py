@@ -128,22 +128,25 @@ def format_feedback_push(item: FeedbackItem, max_chars: int = 300, prefix: str =
         body = body[:max_chars].rstrip() + "…"
 
     lines = _header(prefix, f"新的用户反馈 · {item.kind or '未分类'}")
-    lines.append(f"- **标题**：{item.title or '（无标题）'}")
+    lines.append("")
+    # 用表格而不是列表：飞书适配器只在文本含 Markdown 表格（或 @）时才发 post，
+    # 否则降级成 text —— 星号会原样显示、不渲染。表格让飞书和 QQ 都走富文本通路。
+    # 整表连续输出，中间不留空行：飞书按空行切段，空行会把表拆散。
+    lines.append("| 项目 | 内容 |")
+    lines.append("| --- | --- |")
+    lines.append(f"| 标题 | {_cell(item.title or '（无标题）', 60)} |")
     if body:
-        lines.append(f"- **内容**：{body}")
-
-    # 用户名与 UID 分开成两行：运营要照着一个去群里找人、照着另一个去后台查账号。
-    lines.append(f"- **用户名**：{item.nickname or DASH}")
+        lines.append(f"| 内容 | {_cell(body, max_chars if max_chars > 0 else 300)} |")
+    lines.append(f"| 用户名 | {_cell(item.nickname or DASH, 20)} |")
     if item.uid:
-        lines.append(f"- **用户 ID**：`{item.uid}`")
-
+        lines.append(f"| 用户 ID | {_cell(item.uid, 20)} |")
     meta: List[str] = []
     stamp = fmt_time(item.submitted_at)
     if stamp:
         meta.append(f"时间 {stamp}")
     meta.append(f"状态 {status_label(item.status)}")
-    lines.append(f"- **记录**：{' · '.join(meta)}")
-    lines.append(f"- **编号**：`{item.id}`")
+    lines.append(f"| 记录 | {_cell(' · '.join(meta), 60)} |")
+    lines.append(f"| 编号 | {_cell(item.id, 40)} |")
     return "\n".join(lines)
 
 

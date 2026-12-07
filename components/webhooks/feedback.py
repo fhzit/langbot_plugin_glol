@@ -54,7 +54,11 @@ class FeedbackWebhook(Webhook):
         wanted = set(config.feedback_push_statuses)
         pushed, skipped, failed = 0, 0, 0
         for item in items:
-            if not item.id or item.status not in wanted or plugin.store.seen(item.id, item.status, item.seq):
+            if not item.id or item.status not in wanted:
+                skipped += 1
+                continue
+            # 原子占位：站点超时会重发同一条，两次并发到达时只有一方能发送成功（IDOK 重复推送）。
+            if not plugin.store.claim(item.id, item.status, item.seq):
                 skipped += 1
                 continue
 
@@ -73,6 +77,8 @@ class FeedbackWebhook(Webhook):
                 plugin.store.mark(item.id, item.status, seq=item.seq)
                 pushed += 1
             else:
+                # 一条都没发出去：撤掉占位，别把这次失败当成「已推送」永久吞掉。
+                plugin.store.release(item.id, item.status, item.seq)
                 failed += 1
 
         plugin.store.prune()

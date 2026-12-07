@@ -70,11 +70,14 @@ def test_format_feedback_push_truncates_body_and_shows_meta():
     )
     text = format_feedback_push(item, max_chars=50, prefix="网上桂林")
     assert "**新的用户反馈 · 其他**" in text
-    assert "- **标题**：游戏没声音" in text
-    assert "- **内容**：" in text and text.count("很") <= 51
+    # 表格而不是列表：飞书只有在文本含 Markdown 表格时才走 post（能渲染），否则降级 text。
+    assert "| 项目 | 内容 |" in text
+    assert "| --- | --- |" in text
+    assert "| 标题 | 游戏没声音 |" in text
+    assert "| 内容 |" in text and text.count("很") <= 51
     assert "漓江访客" in text
     assert "已收到，正在确认细节" in text
-    assert "- **编号**：`2ca8d7dc-d24c`" in text
+    assert "| 编号 | 2ca8d7dc-d24c |" in text
 
 
 def test_format_feedback_list_is_table_newest_first():

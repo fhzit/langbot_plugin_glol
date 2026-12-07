@@ -71,10 +71,9 @@ class FeedbackPusher:
                 return outcome
 
             wanted = set(self.config.feedback_push_statuses)
+            # 不在这里判重：下面逐条用 store.claim() 原子占位，避免与 webhook 并发时双发。
             fresh: List[FeedbackItem] = [
-                item
-                for item in items
-                if item.id and item.status in wanted and not self.store.seen(item.id, item.status)
+                item for item in items if item.id and item.status in wanted and not self.store.seen(item.id, item.status)
             ]
 
             if seed_only:
@@ -95,6 +94,10 @@ class FeedbackPusher:
                 return outcome
 
             for item in fresh:
+                # 与 webhook 路径共用同一份记忆：抢不到（已推送/另一路正在发）就跳过。
+                if not self.store.claim(item.id, item.status, item.seq):
+                    outcome.skipped += 1
+                    continue
                 text = format_feedback_push(
                     item,
                     max_chars=self.config.feedback_max_chars,
@@ -116,9 +119,10 @@ class FeedbackPusher:
                         outcome.errors.append(f"{group_id}: {reason or '发送失败'}")
 
                 if sent_any:
-                    self.store.mark(item.id, item.status)
+                    self.store.mark(item.id, item.status, seq=item.seq)
                     outcome.pushed += 1
                 else:
+                    self.store.release(item.id, item.status, item.seq)
                     outcome.failed += 1
 
             self.store.prune()
