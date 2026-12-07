@@ -173,18 +173,25 @@ class Pusher:
         self.known_bot = known_bot or (lambda group_id: "")
 
     async def resolve_bot(self, group_id: str) -> Optional[PlatformBot]:
-        """为某个群挑一个机器人；挑不出来返回 None（失败关闭）。"""
-        if self.config.bot_uuid:
-            return PlatformBot(uuid=self.config.bot_uuid, adapter="")
+        """为某个群挑一个机器人；挑不出来返回 None（失败关闭）。
 
+        顺序：该群实际收到的那个机器人 → 配置里钉死的机器人 → 按适配器名 → 唯一机器人。
+
+        「记住的」放最前是有原因的：同一个实例可能同时接 QQ 官方和飞书，
+        配置里的 bot 只钉得住一个平台。群消息一定由能收到它的那个机器人带来，
+        用同一台发回去才不会出现「拿 QQ 机器人往飞书群发」的静默失败。
+        """
         remembered = str(self.known_bot(group_id) or "").strip()
-        bots = await self.directory.bots()
         if remembered:
-            for bot in bots:
+            for bot in await self.directory.bots():
                 if bot.uuid == remembered:
                     return bot
             # 记住的机器人已经不在了（被删或被禁用），继续走下面的兜底策略。
 
+        if self.config.bot_uuid:
+            return PlatformBot(uuid=self.config.bot_uuid, adapter="")
+
+        bots = await self.directory.bots()
         wanted = self.config.platform_id.strip().lower()
         if wanted:
             for bot in bots:

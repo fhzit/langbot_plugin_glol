@@ -290,3 +290,32 @@ def test_directory_still_accepts_plain_uuid_strings():
 
 def test_send_text_requires_importable_sdk():
     pytest.importorskip("langbot_plugin")
+
+
+def test_resolve_prefers_remembered_over_configured_bot():
+    """群实际由哪个机器人服务，就用哪个发回去。
+
+    同一个实例同时接 QQ 官方与飞书时，配置里的 bot 只能钉住一个平台；
+    如果「记住的」不优先，发到飞书群会拿 QQ 机器人去发，静默失败。
+    """
+    import asyncio
+
+    bots = [
+        PlatformBot("bot-qq", "qqofficial-omni"),
+        PlatformBot("bot-lark", "lark-omni"),
+    ]
+    config = GlolConfig.from_mapping({"bot_uuid": "bot-qq"})
+    pusher, _ = _pusher(bots, config, known=lambda gid: "bot-lark")
+    bot = asyncio.run(pusher.resolve_bot("oc_79852451b0a49ac6a5f45fcec9505539"))
+    assert bot is not None and bot.uuid == "bot-lark"
+
+
+def test_resolve_configured_bot_still_wins_when_group_unknown():
+    """没有任何记忆时，配置里钉死的机器人仍然是兜底。"""
+    import asyncio
+
+    bots = [PlatformBot("bot-qq", "qqofficial-omni")]
+    config = GlolConfig.from_mapping({"bot_uuid": "bot-qq"})
+    pusher, _ = _pusher(bots, config)
+    bot = asyncio.run(pusher.resolve_bot("123"))
+    assert bot is not None and bot.uuid == "bot-qq"
