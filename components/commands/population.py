@@ -1,4 +1,4 @@
-"""``/在线人数对比``：查两家友商的实时人数（友商调研）。
+"""``/在线人数对比``：查网上桂林与两家友商的实时人数。
 
 南宁 Online ``GET https://nanningol.com/v1/population``
 柳州 Online ``GET https://liuzhou545000.com/api/health``
@@ -15,6 +15,7 @@ from typing import AsyncGenerator, Optional, Tuple
 from langbot_plugin.api.definition.components.command.command import Command
 from langbot_plugin.api.entities.builtin.command.context import CommandReturn, ExecuteContext
 
+from lib.client import LiveStats
 from lib.competitor import (
     CompetitorError,
     LiuzhouClient,
@@ -63,19 +64,21 @@ class PopulationComparison(Command):
                 return
 
             timeout = config.request_timeout_seconds
-            # 两个请求并发，最坏情况只等一个超时而不是两个相加。
-            nanning, liuzhou = await asyncio.gather(
+            # 三个请求并发，最坏情况只等一个超时而不是三个相加。
+            nanning, liuzhou, glol_live = await asyncio.gather(
                 NanningClient(
                     endpoint=config.competitor_url, timeout_seconds=timeout
                 ).population(),
                 LiuzhouClient(
                     endpoint=config.liuzhou_url, timeout_seconds=timeout
                 ).population(),
+                _client.live(),
                 return_exceptions=True,
             )
 
             nanning_pop, nanning_error = _outcome(nanning, "南宁")
             liuzhou_pop, liuzhou_error = _outcome(liuzhou, "柳州")
+            glol_stats, glol_error = _outcome(glol_live, "网上桂林")
 
             yield CommandReturn(
                 text=format_population_comparison(
@@ -83,5 +86,7 @@ class PopulationComparison(Command):
                     liuzhou_pop if isinstance(liuzhou_pop, LiuzhouPopulation) else None,
                     nanning_error=nanning_error,
                     liuzhou_error=liuzhou_error,
+                    glol=glol_stats if isinstance(glol_stats, LiveStats) else None,
+                    glol_error=glol_error,
                 )
             )

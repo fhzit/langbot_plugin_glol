@@ -135,6 +135,7 @@ from lib.competitor import (
     parse_liuzhou_payload,
 )
 from lib.format import format_population_comparison
+from lib.client import LiveStats
 
 # 线上真实载荷（2026-12-06 实测）。
 LIUZHOU_REAL = {
@@ -249,3 +250,60 @@ def test_comparison_both_down():
     text = format_population_comparison(None, None, "timeout", "network")
     assert text.count("暂时取不到数据") == 2
     assert LIUZHOU_SITE_NAME in text
+
+
+# --- 网上桂林一段 -------------------------------------------------------------
+
+
+def test_comparison_includes_glol():
+    """自家一行要在两张友商之上。"""
+    nanning, liuzhou = _pair()
+    text = format_population_comparison(nanning, liuzhou, glol=LiveStats(online=57, mp=12))
+    assert "网上桂林" in text
+    assert text.index("网上桂林") < text.index("南宁 Online")
+    assert "57" in text and "12" in text
+
+
+def test_glol_block_labels_are_site_wording():
+    """自家「在线」与「联机服」两项，且不假冒南宁的联机/单机拆分。"""
+    text = format_population_comparison(glol=LiveStats(online=57, mp=12))
+    glol_part = text[text.index("网上桂林"):text.index("南宁 Online")]
+    assert "**在线**：57 人" in glol_part
+    assert "**联机服**：12 人" in glol_part
+    assert "单机" not in glol_part
+    assert "合计" not in glol_part
+
+
+def test_glol_partial_none_values_are_skipped():
+    """只有一个数时不要打印「None 人」。"""
+    text = format_population_comparison(glol=LiveStats(online=57, mp=None))
+    glol_part = text[text.index("网上桂林"):text.index("南宁 Online")]
+    assert "联机服" not in glol_part
+    assert "None" not in text
+
+
+def test_glol_all_none_reports_no_data():
+    text = format_population_comparison(glol=LiveStats(online=None, mp=None))
+    glol_part = text[text.index("网上桂林"):text.index("南宁 Online")]
+    assert "暂无数据" in glol_part
+
+
+def test_glol_down_does_not_break_others():
+    """自家接口挂掉时，两张友商照常显示。"""
+    nanning, liuzhou = _pair()
+    text = format_population_comparison(nanning, liuzhou, glol=None, glol_error="timeout")
+    assert "timeout" in text
+    assert "23" in text and "31" in text
+
+
+def test_all_three_down():
+    text = format_population_comparison(None, None, "timeout", "network", None, "http_500")
+    assert text.count("暂时取不到数据") == 3
+
+
+def test_glol_omitted_when_never_requested():
+    """老调用方不传也没错误码时，不印「取不到数据」。"""
+    nanning, liuzhou = _pair()
+    text = format_population_comparison(nanning, liuzhou)
+    assert "网上桂林" not in text
+    assert text.count("暂时取不到数据") == 0

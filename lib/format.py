@@ -421,10 +421,12 @@ def format_population_comparison(
     liuzhou: Optional[LiuzhouPopulation] = None,
     nanning_error: str = "",
     liuzhou_error: str = "",
+    glol: Optional[LiveStats] = None,
+    glol_error: str = "",
 ) -> str:
-    """渲染两家友商的实时人数（Markdown），南宁在上、柳州在下。
+    """渲染友商与自家的实时人数（Markdown），网上桂林在上、南宁与柳州在下。
 
-    两个站点各自独立降级：一边挂了只影响它自己那一段，另一边的数字照常显示，
+    三个站点各自独立降级：一边挂了只影响它自己那一段，另一边的数字照常显示，
     不会因为一个接口超时就把整条消息变成「取不到数据」。
 
     Args:
@@ -432,11 +434,18 @@ def format_population_comparison(
         liuzhou: 柳州采样结果；取不到时传 None。
         nanning_error: 南宁取数失败的简短原因。
         liuzhou_error: 柳州取数失败的简短原因。
+        glol: 自家 /api/live 采样结果；取不到时传 None。
+        glol_error: 自家取数失败的简短原因。
 
     Returns:
         多行 Markdown 文本。
     """
-    lines = _header("", "友商在线人数")
+    lines = _header("", "在线人数对比")
+    # 既没数据也没错误码 = 调用方根本没查自家（老调用方）；那时整段省略，
+    # 不要凭空印一句「取不到数据」假装查询过。
+    if glol is not None or glol_error:
+        lines.append("")
+        lines.extend(_glol_block(glol, glol_error))
     lines.append("")
     lines.extend(_nanning_block(nanning, nanning_error))
     lines.append("")
@@ -444,6 +453,29 @@ def format_population_comparison(
     lines.append("")
     lines.append(f"> {_now_text()}")
     return "\n".join(lines)
+
+
+def _glol_block(stats: Optional[LiveStats], error: str) -> List[str]:
+    """网上桂林一段：全站活跃 / 联机在线。
+
+    ``/api/live`` 的口径是「5 分钟内活跃会话」与「已 join 联机服的玩家数」，
+    比南宁的联机/单机拆分更粗，所以只展示这两项，不编造单机数。
+    """
+    lines = ["**网上桂林 · 实时人数**"]
+    if stats is None:
+        lines.append("- **状态**：暂时取不到数据")
+        if error:
+            lines.append(f"- **原因**：`{error}`")
+        return lines
+
+    if stats.online is None and stats.mp is None:
+        lines.append("- **在线**：暂无数据")
+        return lines
+    if stats.online is not None:
+        lines.append(f"- **在线**：{fmt_count(stats.online)} 人")
+    if stats.mp is not None:
+        lines.append(f"- **联机服**：{fmt_count(stats.mp)} 人")
+    return lines
 
 
 def _nanning_block(population: Optional[NanningPopulation], error: str) -> List[str]:
