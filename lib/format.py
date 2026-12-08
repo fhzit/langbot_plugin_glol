@@ -9,10 +9,12 @@ QQ 会把星号当普通字符显示，这是可接受的取舍——需求就�
 
 from __future__ import annotations
 
+import base64
+import json
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from .client import AdminStats, DailyVisitors, FeedbackItem, LiveStats
+from .client import AdminStats, DailyVisitors, FeedbackDetail, FeedbackItem, LiveStats
 from .competitor import LIUZHOU_SITE_NAME, SITE_NAME, LiuzhouPopulation, NanningPopulation
 
 BEIJING = timezone(timedelta(hours=8))
@@ -178,16 +180,17 @@ def format_feedback_list(items: List[FeedbackItem], limit: int = 40, prefix: str
     lines.append(f"共 **{len(ordered)}** 条，按提交时间从新到旧。")
     lines.append("")
     # 整表连续输出，中间不留空行（飞书 md 元素按空行切段，空行会把表拆开）。
-    lines.append("| 标题 | 类型 | 状态 | 提交人 | 用户 ID | 时间 |")
-    lines.append("| --- | --- | --- | --- | --- | --- |")
+    lines.append("| 编号 | 标题 | 类型 | 状态 | 提交人 | 用户 ID | 时间 |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- |")
     for item in shown:
         lines.append(
-            "| {title} | {kind} | {status} | {nick} | {uid} | {time} |".format(
-                title=_cell(item.title or "（无标题）", 22),
+            "| {code} | {title} | {kind} | {status} | {nick} | {uid} | {time} |".format(
+                code=_short_id(item.id),
+                title=_cell(item.title or "（无标题）", 18),
                 kind=_cell(item.kind or DASH, 8),
                 status=_cell(status_label(item.status), 10),
                 nick=_cell(item.nickname or DASH, 10),
-                uid=_cell(item.uid or DASH, 12),
+                uid=_cell(item.uid or DASH, 8),
                 time=_cell(fmt_time(item.submitted_at) or DASH, 11),
             )
         )
@@ -195,6 +198,129 @@ def format_feedback_list(items: List[FeedbackItem], limit: int = 40, prefix: str
     if len(ordered) > limit:
         lines.append("")
         lines.append(f"> 还有 {len(ordered) - limit} 条未显示。")
+    lines.append("")
+    lines.append("> 查详情：`/反馈列表 <编号>`，编号可只填前 8 位。")
+    return "\n".join(lines)
+
+
+def _short_id(feedback_id: str) -> str:
+    """表格里只显示编号前 8 位：完整 UUID 会把整张表挤到没法看。"""
+    text = str(feedback_id or "")
+    return text[:8] if len(text) > 8 else (text or DASH)
+
+
+def view_link(base_url: str, view: dict, limit: int = 1800) -> str:
+    """把游戏视角压成站点的 ``?view=`` 深链（base64url，去掉 diagnostic）。
+
+    站点 ``web/src/main.ts`` 用 ``atob`` 解这个参数，所以必须是 base64url 且不带
+    ``=`` 补齐；和 bridge 生成 issue 深链的做法保持一致。
+
+    Args:
+        base_url: 站点根地址，如 ``https://glol.rcpd.cc``。
+        view: 反馈详情里的 ``view`` 对象。
+        limit: 编码后允许的最大长度，超长就不给链接（避免撑爆消息）。
+
+    Returns:
+        可直接点开的 URL；没有可用视角或编码过长时返回空串。
+    """
+    if not view or not isinstance(view, dict):
+        return ""
+    pose = {key: value for key, value in view.items() if key != "diagnostic"}
+    if not pose:
+        return ""
+    try:
+        raw = json.dumps(pose, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        token = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    except (TypeError, ValueError):
+        return ""
+    if len(token) > limit:
+        return ""
+    return f"{base_url.rstrip('/')}/?view={token}"
+
+
+def format_feedback_detail(detail: FeedbackDetail, base_url: str = "", prefix: str = "") -> str:
+    """渲染单条反馈的完整信息（``/反馈列表 <编号>`` 用）。
+
+    结构：核心字段用表格（飞书只在含表格时才走 ``post`` 的 md 元素，否则整段
+    降级成纯文本、星号原样显示），正文 / 时间线 / 对话各自成段。表格必须连续、
+    中间不留空行，段落之间才留空行。
+
+    Args:
+        detail: 详情数据。
+        base_url: 站点根地址，用于拼视角深链与截图直链。
+        prefix: 首行前缀。
+
+    Returns:
+        多行 Markdown 文本。
+    """
+    lines = _header(prefix, "反馈详情")
+    lines.append("")
+    lines.append("| 项目 | 内容 |")
+    lines.append("| --- | --- |")
+    lines.append(f"| 编号 | {_cell(detail.id, 40)} |")
+    lines.append(f"| 标题 | {_cell(detail.title or '（无标题）', 60)} |")
+    lines.append(f"| 类型 | {_cell(detail.kind or DASH, 20)} |")
+    lines.append(f"| 状态 | {_cell(status_label(detail.status), 20)} |")
+    lines.append(f"| 提交人 | {_cell(detail.nickname or DASH, 20)} |")
+    if detail.uid:
+        lines.append(f"| 用户 ID | {_cell(detail.uid, 20)} |")
+    if detail.submitted_at:
+        lines.append(f"| 提交时间 | {fmt_time(detail.submitted_at)} |")
+    if detail.updated_at and detail.updated_at != detail.submitted_at:
+        lines.append(f"| 最近更新 | {fmt_time(detail.updated_at)} |")
+    if detail.lat is not None and detail.lon is not None:
+        lines.append(f"| 坐标 | {detail.lat:.6f}, {detail.lon:.6f} |")
+    if detail.landmark_id:
+        lines.append(f"| 地标 | {_cell(detail.landmark_id, 40)} |")
+    extras: List[str] = []
+    if detail.photos:
+        extras.append(f"照片 {len(detail.photos)} 张")
+    extras.append("视角截图有" if detail.has_view_shot else "视角截图无")
+    if detail.has_replay:
+        extras.append("含操作录像")
+    lines.append(f"| 附件 | {_cell(' · '.join(extras), 60)} |")
+    if detail.multica_issue:
+        lines.append(
+            "| 工单 | {0} |".format(
+                _cell(
+                    f"https://multica.ai/idoknow/issues/{detail.multica_issue}",
+                    100,
+                )
+            )
+        )
+    if detail.pr_url:
+        lines.append(f"| PR | {_cell(detail.pr_url, 100)} |")
+    link = view_link(base_url, detail.view)
+    if link:
+        lines.append(f"| 游戏视角 | {link} |")
+
+    if detail.body and detail.body.strip():
+        lines.append("")
+        lines.append("**正文**")
+        body = detail.body.strip()
+        if len(body) > 900:
+            body = body[:900].rstrip() + "…"
+        lines.extend(body.splitlines() or [DASH])
+
+    if detail.events:
+        lines.append("")
+        lines.append("**时间线**")
+        for event in detail.events[-12:]:
+            stamp = fmt_time(event.get("created_at")) or DASH
+            note = _cell(event.get("message") or "", 90)
+            lines.append(f"- {stamp} {status_label(str(event.get('status') or ''))} · {note}")
+
+    if detail.messages:
+        lines.append("")
+        lines.append("**对话**")
+        for message in detail.messages[-8:]:
+            who = str(message.get("author_name") or DASH)
+            stamp = fmt_time(message.get("created_at")) or DASH
+            body = " ".join(str(message.get("body") or "").split())
+            if len(body) > 240:
+                body = body[:240].rstrip() + "…"
+            lines.append(f"- {stamp} **{who}**：{body or DASH}")
+
     return "\n".join(lines)
 
 

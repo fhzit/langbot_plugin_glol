@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -109,6 +110,94 @@ class FeedbackItem:
             uid=str(payload.get("submitter_uid") or ""),
             seq=as_int(payload.get("seq")) or 0,
         )
+
+
+@dataclass
+class FeedbackDetail:
+    """单条反馈的完整信息（``GET /api/feedback/:id``，bridge 令牌可读）。"""
+
+    id: str = ""
+    kind: str = ""
+    title: str = ""
+    body: str = ""
+    status: str = ""
+    submitted_at: Optional[int] = None
+    created_at: Optional[int] = None
+    updated_at: Optional[int] = None
+    nickname: str = ""
+    uid: str = ""
+    role: str = ""
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    heading: Optional[float] = None
+    # 站点地标 id；有值时说明这条反馈挂在某个地标上。
+    landmark_id: str = ""
+    multica_issue: str = ""
+    pr_url: str = ""
+    has_view_shot: bool = False
+    has_replay: bool = False
+    # 原始照片条目（``n`` / ``bytes`` / ``mime``），渲染时只取张数与类型。
+    photos: List[Dict[str, Any]] = field(default_factory=list)
+    # 状态时间线（``status`` / ``message`` / ``created_at``）。
+    events: List[Dict[str, Any]] = field(default_factory=list)
+    # 对话消息（``author_kind`` / ``author_name`` / ``body`` / ``created_at``）。
+    messages: List[Dict[str, Any]] = field(default_factory=list)
+    # 游戏内视角（``x/y/z/lat/lon/yaw/pitch/fov/build`` 等），用于拼 ``?view=`` 深链。
+    view: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_payload(cls, payload: Dict[str, Any]) -> "FeedbackDetail":
+        def as_int(value: Any) -> Optional[int]:
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return None
+
+        def as_float(value: Any) -> Optional[float]:
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return None
+
+        def as_list(value: Any) -> List[Dict[str, Any]]:
+            return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+        view = payload.get("view")
+        return cls(
+            id=str(payload.get("id") or ""),
+            kind=str(payload.get("kind") or ""),
+            title=str(payload.get("title") or ""),
+            body=str(payload.get("body") or ""),
+            status=str(payload.get("status") or ""),
+            submitted_at=as_int(payload.get("submitted_at") or payload.get("created_at")),
+            created_at=as_int(payload.get("created_at")),
+            updated_at=as_int(payload.get("updated_at")),
+            nickname=str(payload.get("nickname") or ""),
+            uid=str(payload.get("submitter_uid") or ""),
+            role=str(payload.get("submitter_role") or ""),
+            lat=as_float(payload.get("lat")),
+            lon=as_float(payload.get("lon")),
+            heading=as_float(payload.get("heading")),
+            landmark_id=str(payload.get("landmark_id") or ""),
+            multica_issue=str(payload.get("multica_issue") or ""),
+            pr_url=str(payload.get("pr_url") or ""),
+            has_view_shot=bool(payload.get("has_view_shot")),
+            has_replay=bool(payload.get("has_replay")),
+            photos=as_list(payload.get("photos")),
+            events=as_list(payload.get("events")),
+            messages=as_list(payload.get("messages")),
+            view=view if isinstance(view, dict) else {},
+        )
+
+
+def _loose_json(raw: str | bytes) -> Any:
+    """容忍裸控制字符的 JSON 解析。
+
+    用户把带换行/制表符的文本直接粘进反馈正文时，站点返回的 JSON 里会出现
+    未转义的控制字符，``json.loads`` 默认的 ``strict=True`` 会直接抛
+    ``Invalid control character``。``strict=False`` 接受它们，其余行为不变。
+    """
+    return json.loads(raw, strict=False)
 
 
 LOGIN_BACKOFF_SECONDS = 300
@@ -344,7 +433,8 @@ class GlolClient:
             if response.status != 200:
                 raise GlolError(f"http_{response.status}", "/api/bridge/pending")
             try:
-                payload = await response.json(content_type=None)
+                # 与详情同样用宽松解析：正文里的裸控制字符会让严格模式抛错。
+                payload = await response.json(content_type=None, loads=_loose_json)
             except ValueError as exc:
                 raise GlolError("bad_json", "/api/bridge/pending 返回不是 JSON") from exc
         finally:
@@ -352,6 +442,51 @@ class GlolClient:
         if not isinstance(payload, list):
             raise GlolError("bad_payload", "反馈队列不是数组")
         return [FeedbackItem.from_payload(item) for item in payload if isinstance(item, dict)]
+
+    async def feedback_detail(self, feedback_id: str) -> FeedbackDetail:
+        """按编号读取单条反馈的完整信息（含时间线、对话、照片、视角）。
+
+        用的是 bridge 令牌：站点侧 ``machine`` 分支允许它读任意状态的记录，
+        所以队列里已经消失的历史反馈（已上线 / 重复 / 已驳回）同样能查。
+
+        Args:
+            feedback_id: 反馈编号（UUID）。
+
+        Returns:
+            解析后的 :class:`FeedbackDetail`。
+
+        Raises:
+            GlolError: 令牌未配置、编号无效（``not_found``）或其他请求失败。
+        """
+        if not self.config.bridge_ready:
+            raise GlolError("no_bridge_token", "未配置 bridge_token")
+        feedback_id = (feedback_id or "").strip()
+        if not feedback_id or "/" in feedback_id or "?" in feedback_id:
+            raise GlolError("bad_id", "反馈编号格式不对")
+        headers = {
+            "Authorization": f"Bearer {self.config.bridge_token}",
+            "Accept": "application/json",
+        }
+        response = await self._request(
+            "GET", f"/api/feedback/{feedback_id}", headers=headers
+        )
+        try:
+            if response.status == 401:
+                raise GlolError("bridge_unauthorized", "bridge_token 无效或未启用")
+            if response.status == 404:
+                raise GlolError("not_found", "没有这个编号的反馈")
+            if response.status != 200:
+                raise GlolError(f"http_{response.status}", f"/api/feedback/{feedback_id}")
+            try:
+                # 站点的正文里可能出现裸控制字符（用户直接换行粘贴），严格模式会炸。
+                payload = await response.json(content_type=None, loads=_loose_json)
+            except ValueError as exc:
+                raise GlolError("bad_json", "反馈详情返回不是 JSON") from exc
+        finally:
+            response.release()
+        if not isinstance(payload, dict):
+            raise GlolError("bad_payload", "反馈详情不是对象")
+        return FeedbackDetail.from_payload(payload)
 
 
 # ----------------------------------------------------------------------

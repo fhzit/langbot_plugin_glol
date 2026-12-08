@@ -62,7 +62,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(
                 [
                     {
-                        "id": "2ca8d7dc-d24c",
+                        "id": "2ca8d7dc-d24c-4f19-9ea5-2b3f0b1a8c77",
                         "kind": "其他",
                         "title": "游戏没声音感觉有点单调",
                         "status": "submitted",
@@ -70,6 +70,39 @@ class _Handler(BaseHTTPRequestHandler):
                         "submitter_nickname": "申",
                     }
                 ]
+            )
+        if path == "/api/feedback/2ca8d7dc-d24c-4f19-9ea5-2b3f0b1a8c77":
+            if self.headers.get("Authorization") != "Bearer t0ken":
+                return self._json({"error": "unauthorized"}, status=401)
+            return self._json(
+                {
+                    "id": "2ca8d7dc-d24c-4f19-9ea5-2b3f0b1a8c77",
+                    "kind": "游戏 bug",
+                    "title": "游戏没声音感觉有点单调",
+                    "body": "关掉音乐后完全没声音",
+                    "status": "need_info",
+                    "submitted_at": 1795498520,
+                    "updated_at": 1795498600,
+                    "lat": 25.282548,
+                    "lon": 110.279689,
+                    "multica_issue": "01a2118e-f2cf-7d5c-8c60-3952dbd7aa46",
+                    "nickname": "申",
+                    "submitter_uid": "625545c2",
+                    "has_view_shot": True,
+                    "photos": [{"n": 1, "mime": "image/jpeg", "bytes": 100}],
+                    "events": [
+                        {"status": "need_info", "message": "麻烦补一张图", "created_at": 1795498600}
+                    ],
+                    "messages": [
+                        {
+                            "author_kind": "agent",
+                            "author_name": "协调人",
+                            "body": "麻烦补一张图",
+                            "created_at": 1795498600,
+                        }
+                    ],
+                    "view": {"mode": "walk", "x": 1, "z": 2, "yaw": 90},
+                }
             )
         return self._json({"error": "not found"}, status=404)
 
@@ -141,17 +174,33 @@ def load_command(rel_path: str):
     return cls()
 
 
-def run_command(rel_path: str, stub, session):
+class CommandContext:
+    """最小 ExecuteContext 替身：只实现 SDK 的 ``_execute`` 真正用到的部分。"""
+
+    def __init__(self, session, crt_params=None):
+        self.session = session
+        self.crt_params = list(crt_params or [])
+        self.crt_command = ""
+        self.params = []
+        self.command_text = ""
+
+    def shift(self):
+        """与 ``ExecuteContext.shift`` 同语义：游标吃掉当前参数。"""
+        self.crt_command = self.crt_params[0] if self.crt_params else ""
+        self.crt_params = self.crt_params[1:] if self.crt_params else []
+        return self
+
+
+def run_command(rel_path: str, stub, session, crt_params=None):
     component = load_command(rel_path)
     component.plugin = stub
     asyncio.run(component.initialize())
-    context = SimpleNamespace(session=session, crt_params=[], params=[], command_text="")
+    context = CommandContext(session, crt_params)
 
     async def scenario():
-        return [
-            item
-            async for item in component.registered_subcommands[""].subcommand(component, context)
-        ]
+        # 走 SDK 的 _execute：这样 "*" 兜底是否真被命中由运行时自己的逻辑决定，
+        # 而不是测试替它选子命令。
+        return [item async for item in component._execute(context)]
 
     return asyncio.run(scenario())
 
@@ -211,10 +260,62 @@ def test_feedback_command_renders_table(site):
     stub = StubPlugin(site)
     text = run_command("components/commands/feedback.yaml", stub, group_session())[0].text
     assert "**待处理反馈**" in text
-    assert "| 标题 | 类型 | 状态 | 提交人 | 用户 ID | 时间 |" in text
+    assert "| 编号 | 标题 | 类型 | 状态 | 提交人 | 用户 ID | 时间 |" in text
     assert "从新到旧" in text
     assert "游戏没声音感觉有点单调" in text
     assert "已收到，正在确认细节" in text
+    # 编号列只显示前 8 位，并提示可以用它查详情
+    assert "| 2ca8d7dc " in text
+    assert "/反馈列表 <编号>" in text
+
+
+def test_feedback_detail_command_by_short_id(site):
+    stub = StubPlugin(site)
+    text = run_command(
+        "components/commands/feedback.yaml", stub, group_session(), crt_params=["2ca8d7dc"]
+    )[0].text
+    assert "**反馈详情**" in text
+    assert "| 编号 | 2ca8d7dc-d24c-4f19-9ea5-2b3f0b1a8c77 |" in text
+    assert "游戏 bug" in text
+    assert "需要补充信息" in text
+    assert "625545c2" in text
+    assert "关掉音乐后完全没声音" in text
+    assert "麻烦补一张图" in text
+    # 视角深链用配置里的站点地址（这里是本地桩），只断言形态
+    assert "?view=" in text
+
+
+def test_feedback_detail_command_by_full_uuid(site):
+    stub = StubPlugin(site)
+    text = run_command(
+        "components/commands/feedback.yaml",
+        stub,
+        group_session(),
+        crt_params=["2ca8d7dc-d24c-4f19-9ea5-2b3f0b1a8c77"],
+    )[0].text
+    assert "**反馈详情**" in text
+    assert "| 编号 | 2ca8d7dc-d24c-4f19-9ea5-2b3f0b1a8c77 |" in text
+
+
+def test_feedback_detail_command_reports_missing_id(site):
+    stub = StubPlugin(site)
+    text = run_command(
+        "components/commands/feedback.yaml", stub, group_session(), crt_params=["*-"]
+    )[0].text
+    # 前缀命中不了、也不是完整 UUID → 当成编号直接查，站点 404 → 可读提示
+    assert "读取反馈详情失败" in text
+
+
+def test_feedback_detail_command_reports_unknown_id(site):
+    stub = StubPlugin(site)
+    text = run_command(
+        "components/commands/feedback.yaml",
+        stub,
+        group_session(),
+        crt_params=["ffffffff-1111-2222-3333-444444444444"],
+    )[0].text
+    assert "读取反馈详情失败" in text
+    assert "没有这个编号的反馈" in text
 
 
 def test_feedback_command_without_token_explains(site):

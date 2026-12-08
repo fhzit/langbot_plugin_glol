@@ -1,14 +1,19 @@
 """文案渲染测试。"""
 
-from lib.client import AdminStats, DailyVisitors, FeedbackItem, LiveStats
+import base64
+import json
+
+from lib.client import AdminStats, DailyVisitors, FeedbackDetail, FeedbackItem, LiveStats
 from lib.format import (
     fmt_count,
     fmt_time,
+    format_feedback_detail,
     format_feedback_list,
     format_feedback_push,
     format_stats,
     format_status_report,
     status_label,
+    view_link,
 )
 
 
@@ -100,8 +105,9 @@ def test_format_feedback_list_is_table_newest_first():
     assert "共 **3** 条" in text
     assert "从新到旧" in text
 
-    header = next(line for line in lines if line.startswith("| 标题"))
+    header = next(line for line in lines if line.startswith("| 编号"))
     assert "| 用户 ID" in header
+    assert "| 标题" in header
     rows = [line for line in lines if line.startswith("|")]
     assert len(rows) == 4  # 表头 + 分隔 + 2 行
     assert "标题2" in rows[2]   # 最新的排第一行
@@ -133,10 +139,94 @@ def test_feedback_table_escapes_pipes_and_truncates_uid():
         submitted_at=1795498520, nickname="人", uid="u" * 40,
     )
     text = format_feedback_list([item])
-    row = next(line for line in text.splitlines() if line.startswith("| 含"))
-    assert row.count("|") == 7  # 6 列 = 7 个竖线，单元格内的竖线已替换
+    row = next(line for line in text.splitlines() if "含／竖线" in line)
+    assert row.count("|") == 8  # 7 列 = 8 个竖线，单元格内的竖线已替换
     assert "／" in row
     assert "…" in row
+
+
+def test_feedback_table_shows_short_id_first_column():
+    """表格第一列是编号前 8 位，详情命令靠它定位记录。"""
+    item = FeedbackItem(
+        id="290968e6-ff08-408f-8a60-57a7b926bd00", kind="其他", title="标题",
+        status="submitted", submitted_at=1795498520, nickname="人", uid="1",
+    )
+    text = format_feedback_list([item])
+    rows = [line for line in text.splitlines() if line.startswith("|")]
+    assert rows[2].startswith("| 290968e6 ")
+    assert "290968e6-ff08" not in text  # 完整 UUID 不铺进表格
+    assert "/反馈列表 <编号>" in text  # 提示怎么查详情
+
+
+def test_format_feedback_detail_renders_all_sections():
+    detail = FeedbackDetail(
+        id="290968e6-ff08-408f-8a60-57a7b926bd00",
+        kind="游戏 bug",
+        title="按 F 没反应",
+        body="f键没有反应",
+        status="need_info",
+        submitted_at=1795498520,
+        updated_at=1795498600,
+        nickname="小明",
+        uid="625545c2",
+        lat=25.282548,
+        lon=110.279689,
+        landmark_id="jiefang_bridge",
+        multica_issue="01a2118e-f2cf-7d5c-8c60-3952dbd7aa46",
+        has_view_shot=True,
+        photos=[{"n": 1, "mime": "image/jpeg", "bytes": 100}],
+        events=[
+            {"status": "submitted", "message": "已提交，等待处理", "created_at": 1795498520},
+            {"status": "need_info", "message": "截图看不清", "created_at": 1795498600},
+        ],
+        messages=[
+            {"author_kind": "agent", "author_name": "协调人", "body": "麻烦补一张图", "created_at": 1795498600}
+        ],
+        view={"mode": "walk", "x": 1, "y": 2, "z": 3, "yaw": 90, "diagnostic": {"big": "x" * 500}},
+    )
+    text = format_feedback_detail(detail, base_url="https://glol.rcpd.cc")
+    assert "**反馈详情**" in text
+    assert "| 编号 | 290968e6-ff08-408f-8a60-57a7b926bd00 |" in text
+    assert "按 F 没反应" in text
+    assert "游戏 bug" in text
+    assert "需要补充信息" in text
+    assert "625545c2" in text
+    assert "25.282548, 110.279689" in text
+    assert "jiefang_bridge" in text
+    assert "01a2118e-f2cf-7d5c-8c60-3952dbd7aa46" in text
+    assert "照片 1 张" in text
+    assert "**正文**" in text and "f键没有反应" in text
+    assert "**时间线**" in text and "截图看不清" in text
+    assert "**对话**" in text and "麻烦补一张图" in text
+    assert "https://glol.rcpd.cc/?view=" in text
+    # 表格必须连续，中间不能夹空行（飞书按空行切段）
+    lines = text.splitlines()
+    table = [i for i, line in enumerate(lines) if line.startswith("|")]
+    assert table == list(range(table[0], table[0] + len(table)))
+
+
+def test_format_feedback_detail_omits_missing_fields():
+    detail = FeedbackDetail(id="abc12345", title="只有标题", status="submitted")
+    text = format_feedback_detail(detail)
+    assert "| 坐标 |" not in text
+    assert "| 工单 |" not in text
+    assert "**正文**" not in text
+    assert "**时间线**" not in text
+    assert "视角截图无" in text
+
+
+def test_view_link_is_base64url_without_padding():
+    link = view_link("https://glol.rcpd.cc", {"x": 1, "z": 2, "yaw": 90})
+    assert link.startswith("https://glol.rcpd.cc/?view=")
+    token = link.split("view=", 1)[1]
+    assert "=" not in token and "+" not in token and "/" not in token
+    decoded = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))
+    assert decoded == {"x": 1, "z": 2, "yaw": 90}
+
+
+def test_view_link_empty_without_view():
+    assert view_link("https://glol.rcpd.cc", {}) == ""
+    assert view_link("https://glol.rcpd.cc", {"diagnostic": {}}) == ""
 
 
 def test_format_feedback_list_empty():

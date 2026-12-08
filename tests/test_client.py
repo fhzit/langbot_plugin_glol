@@ -264,6 +264,92 @@ def test_pending_feedback_parses_items():
     asyncio.run(scenario())
 
 
+def test_feedback_detail_parses_full_record():
+    async def scenario():
+        app = web.Application()
+
+        async def detail(request):
+            if request.headers.get("Authorization") != "Bearer tok":
+                return web.json_response({"error": {"code": "unauthorized"}}, status=401)
+            assert request.match_info["id"] == "290968e6-ff08-408f-8a60-57a7b926bd00"
+            # 正文里的裸换行正是让严格 json 解析炸掉的那种数据
+            body = (
+                '{"id":"290968e6-ff08-408f-8a60-57a7b926bd00","kind":"游戏 bug",'
+                '"title":"按 F 没反应","body":"第一行\n第二行","status":"need_info",'
+                '"submitted_at":1795498520,"updated_at":1795498600,'
+                '"lat":25.28,"lon":110.27,"landmark_id":"jiefang_bridge",'
+                '"multica_issue":"01a2118e","pr_url":null,"nickname":"小明",'
+                '"submitter_uid":"625545c2","submitter_role":"user",'
+                '"has_view_shot":true,"has_replay":false,'
+                '"photos":[{"n":1,"mime":"image/jpeg","bytes":100}],'
+                '"events":[{"status":"submitted","message":"已提交","created_at":1795498520}],'
+                '"messages":[{"author_kind":"agent","author_name":"协调人","body":"补图","created_at":1795498600}],'
+                '"view":{"mode":"walk","x":1,"z":2,"yaw":90,"diagnostic":{"a":1}}}'
+            )
+            return web.Response(text=body, content_type="application/json")
+
+        app.router.add_get("/api/feedback/{id}", detail)
+        runner, base = await _start(app)
+        client = GlolClient(GlolConfig.from_mapping({"base_url": base, "bridge_token": "tok"}))
+        try:
+            record = await client.feedback_detail("290968e6-ff08-408f-8a60-57a7b926bd00")
+            assert record.id == "290968e6-ff08-408f-8a60-57a7b926bd00"
+            assert record.status == "need_info"
+            assert record.submitted_at == 1795498520
+            assert record.uid == "625545c2"
+            assert record.lat == 25.28 and record.lon == 110.27
+            assert record.landmark_id == "jiefang_bridge"
+            assert record.has_view_shot is True and record.has_replay is False
+            assert len(record.photos) == 1 and len(record.events) == 1
+            assert record.messages[0]["author_name"] == "协调人"
+            assert record.view["mode"] == "walk"
+        finally:
+            await client.close()
+            await _stop(runner)
+
+    asyncio.run(scenario())
+
+
+def test_feedback_detail_404_is_readable_error():
+    async def scenario():
+        app = web.Application()
+        app.router.add_get(
+            "/api/feedback/{id}",
+            lambda request: web.json_response({"error": {"code": "not_found"}}, status=404),
+        )
+        runner, base = await _start(app)
+        client = GlolClient(GlolConfig.from_mapping({"base_url": base, "bridge_token": "tok"}))
+        try:
+            try:
+                await client.feedback_detail("nope")
+            except GlolError as exc:
+                assert exc.code == "not_found"
+            else:  # pragma: no cover
+                raise AssertionError("404 必须抛 GlolError")
+        finally:
+            await client.close()
+            await _stop(runner)
+
+    asyncio.run(scenario())
+
+
+def test_feedback_detail_rejects_path_injection():
+    async def scenario():
+        client = GlolClient(GlolConfig.from_mapping({"bridge_token": "tok"}))
+        try:
+            for bad in ("", "  ", "a/b", "a?b"):
+                try:
+                    await client.feedback_detail(bad)
+                except GlolError as exc:
+                    assert exc.code == "bad_id"
+                else:  # pragma: no cover
+                    raise AssertionError(f"{bad!r} 必须被拒绝")
+        finally:
+            await client.close()
+
+    asyncio.run(scenario())
+
+
 def test_today_range_uses_beijing_midnight():
     # 2026-12-01 15:30 北京时间：北京 0 点 = UTC 前一日 16:00
     now = 1796110200
