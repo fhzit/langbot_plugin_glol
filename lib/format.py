@@ -539,6 +539,25 @@ def format_rescue_result(
     return "\n".join(lines)
 
 
+def format_rescue_home(
+    player_name: str,
+    moved: Optional[dict] = None,
+    by: str = "",
+    prefix: str = "",
+) -> str:
+    """渲染一次「回家」：不说回退几分钟，说清楚送到了哪。"""
+    lines = _header(prefix, "位置复原 · 已回家")
+    lines.append(f"- **玩家**：{player_name}")
+    lines.append("- **落点**：中心广场（联机出生点）")
+    if moved and "x" in moved and "z" in moved:
+        lines.append(f"- **坐标**：`{float(moved['x']):.0f}, {float(moved['z']):.0f}`")
+    if by:
+        lines.append(f"- **操作人**：{by}")
+    lines.append("")
+    lines.append(f"> {_now_text()}")
+    return "\n".join(lines)
+
+
 RESCUE_ERROR_TEXT = {
     "not_online": "玩家不在线，无法复原。",
     "no_history": "这名玩家还没有位置记录（刚进服不到一分钟），没法回退。",

@@ -6,7 +6,12 @@ import sys
 sys.path.insert(0, "/opt/data/workspace/langbot_plugin_glol")
 
 from lib.config import GlolConfig
-from lib.format import format_rescue_error, format_rescue_request, format_rescue_result
+from lib.format import (
+    format_rescue_error,
+    format_rescue_home,
+    format_rescue_request,
+    format_rescue_result,
+)
 from lib.rescue import MAX_MINUTES, MIN_MINUTES, PendingRequest, RescueError, parse_minutes
 
 
@@ -195,3 +200,41 @@ def test_operator_name_falls_back_to_id():
         sender_id = "12345"
 
     assert GlolPlugin.operator_name(Sess()) == "12345"
+
+
+# ---------------------------------------------------------------- 目标解析（UID / 回家）
+def test_parse_identifier_uid():
+    from lib.rescue import parse_identifier
+
+    name, uid = parse_identifier("104383")
+    assert uid == "104383" and name == "104383"
+
+
+def test_parse_identifier_name_with_spaces():
+    from lib.rescue import parse_identifier
+
+    name, uid = parse_identifier("  螺蛳粉 变态辣  ")
+    assert uid is None
+    assert name == "螺蛳粉 变态辣"
+
+
+def test_parse_identifier_empty():
+    from lib.rescue import parse_identifier
+
+    assert parse_identifier("") == ("", None)
+    assert parse_identifier(None) == ("", None)
+
+
+def test_home_words():
+    from lib.rescue import HOME_WORDS
+
+    for word in ("回家", "home", "回城"):
+        assert word in HOME_WORDS
+    assert "20" not in HOME_WORDS
+
+
+def test_format_home_mentions_square():
+    text = format_rescue_home("螺蛳粉变态辣", moved={"x": -844, "z": 208}, by="群管A")
+    assert "中心广场" in text
+    assert "螺蛳粉变态辣" in text
+    assert "分钟前" not in text, "回家不该再写回退几分钟"

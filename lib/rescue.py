@@ -51,6 +51,10 @@ class RescueResult:
     effective_minutes: float
     moved: Dict[str, float]
     by: str
+    #: 服务端是按 uid 还是按名字命中的（纯数字昵称会退回按名字）。
+    matched_by: str = "name"
+    #: 这次是「回家」（送回出生点）而不是回退 N 分钟。
+    home: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,6 +74,24 @@ class PendingRequest:
         import time
 
         return max(0, int(time.time() - self.requested_at / 1000))
+
+
+def parse_identifier(text: str) -> tuple[str, Optional[str]]:
+    """把 /捞人 的目标参数拆成（名字, UID）。
+
+    纯数字按 UID 走——重名时昵称会撞，UID 不会；服务端在 UID 没命中时会退回按名字找，
+    所以玩家真的叫「12345」也捞得到。带空格的名字原样保留。
+    """
+    wanted = str(text or "").strip()
+    if not wanted:
+        return "", None
+    if wanted.isdigit():
+        return wanted, wanted
+    return wanted, None
+
+
+#: 「回家」指令的几种写法：玩家卡住时往往连一分钟历史都没有，只能直接送回去。
+HOME_WORDS = frozenset({"回家", "home", "HOME", "Home", "回城", "家"})
 
 
 def parse_minutes(raw: Any) -> int:
@@ -141,15 +163,25 @@ class RescueClient:
             raise RescueError("timeout", str(exc)) from exc
 
     # ------------------------------------------------------------------
-    async def apply(self, name: str, minutes: int, by: str) -> RescueResult:
-        """管理员直接捞人。
+    async def apply(
+        self,
+        name: str,
+        minutes: int,
+        by: str,
+        uid: Optional[str] = None,
+        home: bool = False,
+    ) -> RescueResult:
+        """管理员直接捞人，目标可以是用户名或 UID；``home=True`` 直接送回出生点。
 
         Raises:
             RescueError: ``not_online`` / ``no_history`` / ``ambiguous`` / ``bad_minutes`` 等。
         """
-        payload = await self._call(
-            "POST", "/admin/rescue/apply", {"name": name, "minutes": minutes, "by": by}
-        )
+        body: Dict[str, Any] = {"name": name, "minutes": minutes, "by": by}
+        if uid:
+            body["uid"] = uid
+        if home:
+            body["home"] = True
+        payload = await self._call("POST", "/admin/rescue/apply", body)
         audit = payload.get("audit") or {}
         return RescueResult(
             player_name=str(audit.get("playerName") or name),
@@ -157,6 +189,8 @@ class RescueClient:
             effective_minutes=float(payload.get("effectiveMinutes") or minutes),
             moved=payload.get("moved") or {},
             by=str(audit.get("by") or by),
+            matched_by=str(payload.get("matchedBy") or "name"),
+            home=bool(payload.get("home")),
         )
 
     async def pending(self) -> List[PendingRequest]:

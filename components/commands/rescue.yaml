@@ -7,7 +7,7 @@ metadata:
     zh_Hans: 捞人
   description:
     en_US: 'Send a stuck player back to where they were N minutes ago: /捞人 <name> <minutes>'
-    zh_Hans: '把卡住的玩家送回 N 分钟前的位置：/捞人 <用户名> <分钟>，分钟范围 1-30。'
+    zh_Hans: '捞人：/捞人 <用户名或UID> <分钟> 回到 N 分钟前（1-30）；/捞人 <用户名或UID> 回家 直接送回出生点（中心广场）。'
 spec: {}
 execution:
   python:

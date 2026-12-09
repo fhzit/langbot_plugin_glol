@@ -106,3 +106,48 @@ def test_command_component_names():
         assert manifest["metadata"]["name"] == name
         assert manifest["execution"]["python"]["path"] == Path(rel_path).stem + ".py"
         assert "spec" in manifest, "组件清单必须带 spec，发现引擎要求它存在"
+
+
+def test_rescue_dispatches_player_name_and_minutes():
+    """回归：`/捞人 螺蛳粉变态辣 20` 曾回「未知命令: 螺蛳粉变态辣」。
+
+    LangBot 的 Command._execute 拿**首个参数**当子命令名查 registered_subcommands，
+    只注册 "" 的命令一旦带参数就落到 CommandNotFoundError；必须注册 "*" 通配。
+    这里用真实分发器跑一遍，处理器换成记录桩，避免真的去调联机服。
+    """
+    component = load_component("components/commands/rescue.yaml")
+    component.plugin = StubPlugin()
+    asyncio.run(component.initialize())
+    assert "*" in component.registered_subcommands, "带参数的命令必须注册 * 通配"
+
+    from langbot_plugin.api.entities.builtin.command.context import CommandReturn
+
+    seen = []
+
+    async def probe(self, context):
+        seen.append(list(context.crt_params))
+        yield CommandReturn(text="ok")
+
+    component.registered_subcommands["*"].subcommand = probe
+
+    class Ctx:
+        def __init__(self, params):
+            self.crt_params = list(params)
+            self.crt_command = "捞人"
+
+        def shift(self):
+            self.crt_params = self.crt_params[1:]
+
+    async def drive(params):
+        ctx = Ctx(params)
+        out = []
+        async for ret in component._execute(ctx):
+            out.append(ret)
+        return out
+
+    result = asyncio.run(drive(["螺蛳粉变态辣", "20"]))
+    assert result and result[0].text == "ok", f"带参数没分发到处理器: {result}"
+    assert seen and seen[0] == ["螺蛳粉变态辣", "20"], "通配分支不能 shift 掉昵称"
+
+    empty = asyncio.run(drive([]))
+    assert empty and empty[0].text == "ok", "不带参数时也应进同一个处理器（由它回用法）"
