@@ -604,3 +604,37 @@ def format_rescue_request(request, prefix: str = "") -> str:
         lines.append(f"- **目标位置**：`{float(tgt['x']):.0f}, {float(tgt['z']):.0f}`")
     lines.append(f"- **已等待**：{request.age_seconds} 秒")
     return "\n".join(lines)
+
+
+def format_enforcement(event: dict, prefix: str = "") -> str:
+    """联机封禁/隔离事件 → 运营群文案。
+
+    只带 uid、档位、原因、时长和记录号，**不带指纹**，
+    避免把反作弊的判定细节扩散到群里。
+    """
+    if not isinstance(event, dict):
+        return ""
+    kind = str(event.get("kind") or "ban")
+    uid = event.get("uid")
+    minutes = int(event.get("minutes") or 0)
+    actor = str(event.get("actor") or "auto")
+    by = {"auto": "自动", "protocol": "协议", "admin": "人工", "fp-bridge": "指纹桥接"}.get(actor, actor)
+    record = str(event.get("recordId") or "")[:8]
+    reason = str(event.get("reason") or "").strip()
+    at = event.get("at")
+    stamp = ""
+    if isinstance(at, (int, float)) and at > 0:
+        stamp = datetime.fromtimestamp(at / 1000).strftime("%m-%d %H:%M")
+    title = "🚫 联机封禁" if kind == "ban" else f"⚠️ 联机处置（{kind}）"
+    lines = [f"{prefix}{title} · {by}"]
+    lines.append(f"玩家 UID  {uid if uid is not None else '未知'}")
+    lines.append(f"时长  {'永久' if minutes <= 0 else f'{minutes} 分钟'}")
+    if reason:
+        lines.append(f"原因  {reason}")
+    if event.get("tier"):
+        lines.append(f"档位  {event['tier']}")
+    if record:
+        lines.append(f"记录  {record}")
+    if stamp:
+        lines.append(f"时间  {stamp}")
+    return "\n".join(lines)

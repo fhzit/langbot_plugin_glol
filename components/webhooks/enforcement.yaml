@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Webhook
+metadata:
+  name: enforcement
+  label:
+    en_US: Anti-cheat enforcement push
+    zh_Hans: 联机封禁通知
+  description:
+    en_US: 'Point the realtime server here (RT_OPS_WEBHOOK_URL) to push ban and quarantine events into the ops group instantly.'
+    zh_Hans: '把联机服的封禁/处置事件推到这里（RT_OPS_WEBHOOK_URL），插件立刻转到运营群。'
+spec: {}
+execution:
+  python:
+    path: enforcement.py
+    attr: EnforcementWebhook
