@@ -615,6 +615,9 @@ def format_enforcement(event: dict, prefix: str = "") -> str:
     if not isinstance(event, dict):
         return ""
     kind = str(event.get("kind") or "ban")
+    if kind == "signal":
+        # 设备/IP 信号不是封禁：没有时长、没有记录号，套用封禁模板会出现「时长 永久」这种误导
+        return _format_signal(event, prefix)
     uid = event.get("uid")
     minutes = int(event.get("minutes") or 0)
     actor = str(event.get("actor") or "auto")
@@ -635,6 +638,36 @@ def format_enforcement(event: dict, prefix: str = "") -> str:
         lines.append(f"档位  {event['tier']}")
     if record:
         lines.append(f"记录  {record}")
+    if stamp:
+        lines.append(f"时间  {stamp}")
+    return "\n".join(lines)
+
+
+def _format_signal(event: dict, prefix: str = "") -> str:
+    """观察类信号（设备多账号 / IP 新账号速率）：说清楚「没封」，不带封禁的时长和记录号。"""
+    signal = str(event.get("signal") or "")
+    uid = event.get("uid")
+    at = event.get("at")
+    stamp = ""
+    if isinstance(at, (int, float)) and at > 0:
+        stamp = datetime.fromtimestamp(at / 1000).strftime("%m-%d %H:%M")
+    threshold = event.get("threshold")
+    if signal == "multi_account":
+        lines = [
+            f"{prefix}🧭 设备多账号信号（观察，未封禁）",
+            f"玩家 UID  {uid if uid is not None else '未知'}",
+            f"设备近 30 天账号数  {event.get('accounts')}（阈值 {threshold}）",
+            "处置  进入影子复核，不自动封禁",
+        ]
+    elif signal == "uid_churn":
+        lines = [
+            f"{prefix}🧭 IP 新账号速率信号（观察，未封禁）",
+            f"玩家 UID  {uid if uid is not None else '未知'}",
+            f"同 IP 一小时新账号  {event.get('count')}（阈值 {threshold}）",
+            "处置  只记录观察，校园出口 NAT 下不自动封禁",
+        ]
+    else:
+        lines = [f"{prefix}🧭 联机信号（{signal or '未知'}）", f"玩家 UID  {uid}"]
     if stamp:
         lines.append(f"时间  {stamp}")
     return "\n".join(lines)
